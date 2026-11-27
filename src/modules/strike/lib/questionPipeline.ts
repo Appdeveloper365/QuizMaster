@@ -227,6 +227,10 @@ async function generateNextSlot(): Promise<void> {
 /** Resolve the model set for the pipeline (primary + fast companion). */
 async function resolvePipelineModels(): Promise<string[]> {
   const wanted = [...new Set([pipelinePrimaryModel, WEBLLM_FAST_MODEL])].filter(Boolean);
+  const loadedBefore = loadedWebLLMModels();
+  if (wanted.length > 1 && !wanted.every((model) => loadedBefore.includes(model))) {
+    await ensurePipelineModels(wanted);
+  }
   const loaded = loadedWebLLMModels();
   const available = wanted.filter((m) => loaded.includes(m));
   // If only one model is loaded, just use it for both slots.
