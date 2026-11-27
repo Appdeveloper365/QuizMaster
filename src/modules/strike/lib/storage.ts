@@ -21,7 +21,7 @@ export const DEFAULT_PROFILE: Profile = {
 
 export const DEFAULT_AI_SETTINGS: AISettings = {
   provider: "webllm",
-  webllmModel: "Llama-3.2-3B-Instruct-q4f16_1-MLC",
+  webllmModel: "Qwen3-8B-q4f16_1-MLC",
   openRouterModel: "qwen/qwen3.5-9b",
   autoPreload: true,
   rememberKey: false,
@@ -47,8 +47,9 @@ export function loadAISettings(): AISettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_AI_SETTINGS;
     const saved = { ...DEFAULT_AI_SETTINGS, ...JSON.parse(raw) } as AISettings;
-    if (!saved.modelCustomized && saved.webllmModel === "Qwen3.5-0.8B-q4f16_1-MLC") saved.webllmModel = DEFAULT_AI_SETTINGS.webllmModel;
-    if (saved.webllmModel === "Llama-3.1-8B-Instruct-q4f16_1-MLC-1k") saved.webllmModel = "Llama-3.1-8B-Instruct-q4f16_1-MLC";
+    if (saved.webllmModel !== "Qwen3-8B-q4f16_1-MLC" && saved.webllmModel !== "gemma-4-E2B-it-q4f16_1-MLC") {
+      saved.webllmModel = DEFAULT_AI_SETTINGS.webllmModel;
+    }
     return saved;
   } catch {
     return DEFAULT_AI_SETTINGS;

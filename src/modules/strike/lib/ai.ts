@@ -8,15 +8,12 @@ import { openRouterChat } from "@/shared/openrouter";
 export { signInToPuter, signOutOfPuter, getPuterUser } from "@/shared/puter";
 
 export const WEBLLM_MODELS = [
-  { id: "Qwen3.5-4B-q4f16_1-MLC", name: "Qwen3.5 4B", note: "Stronger reasoning · about 3.9 GB GPU memory", badge: "Strong" },
-  { id: "Qwen3.5-2B-q4f16_1-MLC", name: "Qwen3.5 2B", note: "Balanced speed and quality · about 2.2 GB GPU memory", badge: "Balanced" },
-  { id: "Qwen3.5-0.8B-q4f16_1-MLC", name: "Qwen3.5 0.8B", note: "Fastest · about 1.6 GB GPU memory", badge: "Low memory" },
-  { id: "Llama-3.2-3B-Instruct-q4f16_1-MLC", name: "Llama 3.2 3B", note: "Smaller download · balanced speed and quality · about 2 GB GPU memory", badge: "New default" },
-  { id: "Llama-3.1-8B-Instruct-q4f16_1-MLC", name: "Llama 3.1 8B", note: "High capability · about 5.0 GB GPU memory · 4K context", badge: "Large" },
+  { id: "gemma-4-E2B-it-q4f16_1-MLC", name: "Gemma 4 E2B", note: "Fast companion · about 3.5 GB GPU memory", badge: "Fast" },
+  { id: "Qwen3-8B-q4f16_1-MLC", name: "Qwen3 8B", note: "Stronger reasoning · about 5.7 GB GPU memory", badge: "Strong" },
 ];
 
 // Fast companion model used together with the strong model in dual mode.
-export const WEBLLM_FAST_MODEL = "Qwen3.5-0.8B-q4f16_1-MLC";
+export const WEBLLM_FAST_MODEL = "gemma-4-E2B-it-q4f16_1-MLC";
 
 export const OPENROUTER_MODELS = [
   { id: "qwen/qwen3.5-9b", name: "Qwen3.5 9B", note: "Fast, low-latency helper" },
@@ -200,8 +197,8 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
 }
 
 // Best-effort loader for the background question pipeline: grows the engine's
-// model set (e.g. to fast 0.8B + strong 4B + 2B so three questions can be
-// pre-generated in rotation). On any failure the previously loaded set is
+// model set (e.g. to Gemma 4 + Qwen3 8B so questions can be generated in
+// parallel). On any failure the previously loaded set is
 // restored, so the app never ends up without a usable model.
 export async function ensurePipelineModels(wanted: string[]): Promise<string[]> {
   if (!supportsWebGPU()) return loadedWebLLMModels();
@@ -350,7 +347,7 @@ export async function generateOneWithWebLLM(
   return webLLMQuestionOnce(model, subject, difficulty, research, excludePrompts, facetIndex, reinforceTopic, steer);
 }
 
-// Dual-model mode: the fast 0.8B model and the strong selected model both
+// Dual-model mode: the fast Gemma 4 model and the strong Qwen3 model both
 // generate the same grounded question at the same time (each loaded model has
 // its own lock in WebLLM, so requests overlap). The first output that passes
 // topic + anti-hallucination validation wins; the other is discarded.
@@ -363,26 +360,34 @@ export async function generateOneWithWebLLMDual(
   facetIndex: number,
   steer: QuestionSteer = {}
 ): Promise<Question> {
-  const models = strongModel === WEBLLM_FAST_MODEL ? [WEBLLM_FAST_MODEL, "Qwen3.5-2B-q4f16_1-MLC"] : [WEBLLM_FAST_MODEL, strongModel];
+  const models = [...new Set([WEBLLM_FAST_MODEL, strongModel])];
   if (!webLLMReady(models)) throw new Error("Dual WebLLM models are not loaded yet.");
 
   const attempts = models.map((model) =>
     webLLMQuestionOnce(model, subject, difficulty, research, excludePrompts, facetIndex, false, steer)
-      .then((question) => ({ question, model }))
   );
 
-  const errors: string[] = [];
-  const results = await Promise.allSettled(attempts);
-  const fulfilled = results.filter((result): result is PromiseFulfilledResult<{ question: Question; model: string }> => result.status === "fulfilled");
-  if (fulfilled.length > 0) {
-    // Prefer the strong model when both finish valid; otherwise take whichever won the race.
-    const strong = fulfilled.find((entry) => entry.value.model === strongModel) ?? fulfilled[0];
-    return strong.value.question;
-  }
-  for (const result of results) {
-    if (result.status === "rejected") errors.push(getErrorMessage(result.reason, "unknown error"));
-  }
-  throw new Error(`Both WebLLM models failed validation/generation: ${errors.join(" | ")}`);
+  const question = await firstValid(attempts);
+  return question;
+}
+
+function firstValid<T>(attempts: Promise<T>[]): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const errors: unknown[] = [];
+    let rejected = 0;
+
+    for (const attempt of attempts) {
+      attempt.then(resolve, (error: unknown) => {
+        errors.push(error);
+        rejected += 1;
+
+        if (rejected === attempts.length) {
+          const message = errors.map((caught) => getErrorMessage(caught, "unknown error")).join(" | ");
+          reject(new Error(`Both WebLLM models failed validation/generation: ${message}`));
+        }
+      });
+    }
+  });
 }
 
 export async function generateOneWithOpenRouter(

@@ -29,6 +29,10 @@ export default function App({ onBack }: AppProps) {
   const [session, setSession] = useState<GameSession | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [error, setError] = useState("");
+  // Set when an in-run generation fails. A custom session parks on
+  // awaitingQuestion with no other exit, so the endless-mode spinner must be
+  // able to show this plus a Retry instead of spinning forever.
+  const [awaitingError, setAwaitingError] = useState("");
   const [busy, setBusy] = useState(false);
   const [stageIndex, setStageIndex] = useState(0);
   const [showHistory, setShowHistory] = useState(false);
@@ -49,6 +53,7 @@ export default function App({ onBack }: AppProps) {
     inFlightRef.current = true;
     setBusy(true);
     setError("");
+    setAwaitingError("");
     try {
       const difficulty: Difficulty = 2;
       const current = sessionRef.current;
@@ -60,9 +65,12 @@ export default function App({ onBack }: AppProps) {
         }
         return createCustomSession(subject.trim(), [question], difficulty);
       });
+      setAwaitingError("");
       // Relay pipeline refill is handled by the awaitingQuestion effect below.
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not generate a question.");
+      const message = caught instanceof Error ? caught.message : "Could not generate a question.";
+      setError(message);
+      if (sessionRef.current?.awaitingQuestion) setAwaitingError(message);
     } finally {
       inFlightRef.current = false;
       setBusy(false);
@@ -97,23 +105,26 @@ export default function App({ onBack }: AppProps) {
   }, [answer, next]);
 
   // When the session advances and needs a new question, try the pipeline first.
+  // This effect must serve every provider: engine.ts parks custom sessions on
+  // awaitingQuestion, and nothing else runs mid-run — gating it on one provider
+  // left Puter/OpenRouter players stuck on an indeterminate progress bar.
   useEffect(() => {
-    if (session?.awaitingQuestion && ai.settings.provider === "webllm") {
-      // Try to get a pre-generated question instantly.
-      const pregenerated = ai.takeNextQuestion();
-      if (pregenerated) {
-        setSession((active) => {
-          if (active && active.awaitingQuestion) {
-            return { ...active, deck: [...active.deck, pregenerated], awaitingQuestion: false, event: "Next question ready (pre-generated)" };
-          }
-          return active;
-        });
-      } else {
-        // Pipeline empty — fall through to normal generation.
-        void generate();
-      }
+    if (!session?.awaitingQuestion) return;
+    if (inFlightRef.current || busy) return;
+    const pregenerated = ai.settings.provider === "webllm" ? ai.takeNextQuestion() : null;
+    if (pregenerated) {
+      setAwaitingError("");
+      setSession((active) => {
+        if (active && active.awaitingQuestion) {
+          return { ...active, deck: [...active.deck, pregenerated], awaitingQuestion: false, event: "Next question ready (pre-generated)" };
+        }
+        return active;
+      });
+      return;
     }
-  }, [session?.awaitingQuestion, session?.questionIndex, session?.startedAt, generate, ai.takeNextQuestion]);
+    // Pipeline empty — generate the next question with the selected provider.
+    void generate();
+  }, [session?.awaitingQuestion, session?.questionIndex, session?.startedAt, ai.settings.provider, ai.takeNextQuestion, busy, generate]);
 
   const question = session ? currentQuestion(session) : null;
   const feedback = session?.status === "feedback";
@@ -246,7 +257,7 @@ export default function App({ onBack }: AppProps) {
                       void ai.preload(ai.settings.webllmModel, { dual }).catch(() => undefined);
                     }}
                   />
-                  Dual-model generation (fast 0.8B + strong model alternate questions)
+                  Dual-model generation (Gemma 4 + Qwen3 8B race in parallel)
                 </label>
                 {/* Relay pipeline status */}
                 <div className="mini-pipeline-status">
@@ -265,7 +276,7 @@ export default function App({ onBack }: AppProps) {
                     {nextError && <span style={{ fontSize: "11px", color: "#f87171" }}>{nextError}</span>}
                   </div>
                 </div>
-                <p className="mini-note">Relay pipeline: Model A generates Q1 → shown now · Model B generates Q2 behind the scenes → shown when Q1 is answered · models alternate, never compete.</p>
+                <p className="mini-note">Relay pipeline: Q1 shown now · both loaded models generate Q2 in parallel behind the scenes · shown when Q1 is answered · first valid question wins.</p>
               </div>
             )}
 
@@ -297,14 +308,22 @@ export default function App({ onBack }: AppProps) {
 
             {error && <p className="mini-error">{error}</p>}
 
-            <button className="mini-generate" disabled={!valid || busy || (provider === "webllm" && ai.progress.status !== "ready" && ai.progress.status !== "loading") || (provider === "puter" && !ai.puterUser) || (provider === "openrouter" && !ai.apiKey.trim())} onClick={() => void generate()}>
+            <button className="mini-generate" disabled={!valid || busy || (provider === "puter" && !ai.puterUser) || (provider === "openrouter" && !ai.apiKey.trim())} onClick={() => void generate()}>
               {busy ? <LoaderCircle size={17} className="animate-spin" /> : <Play size={16} fill="currentColor" />}
               {busy ? ai.generationStage || "Generating…" : lost ? "Start again" : "Generate question"}
             </button>
           </section>
         ) : (
           <section className="mini-card mini-question">
-            {session.awaitingQuestion ? (
+            {session.awaitingQuestion && awaitingError ? (
+              <div className="mini-card" role="alert">
+                <p className="mini-error">{awaitingError}</p>
+                <div style={{ display: "flex", gap: "12px", marginTop: "14px" }}>
+                  <button className="mini-btn" onClick={() => { setAwaitingError(""); void generate(); }}>Retry</button>
+                  <button className="mini-link" onClick={() => { setAwaitingError(""); setSession(null); }}>Back to setup</button>
+                </div>
+              </div>
+            ) : session.awaitingQuestion ? (
               <div className="mini-loading" aria-live="polite">
                 <div className="mini-progress">
                   <div className="mini-progress-bar"><div className="mini-progress-fill" /></div>
