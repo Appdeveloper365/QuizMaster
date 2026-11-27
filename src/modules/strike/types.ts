@@ -118,7 +118,6 @@ export interface AISettings {
   autoPreload: boolean;
   rememberKey: boolean;
   modelCustomized: boolean;
-  webllmDual: boolean;
 }
 
 export interface AIProgress {

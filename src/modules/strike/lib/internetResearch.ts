@@ -95,6 +95,15 @@ const EMPTY_BUNDLE: SourceBundle = { sources: [], passages: [], relatedTerms: []
 const researchCache = new Map<string, InternetResearch>();
 const RESEARCH_CACHE_LIMIT = 40;
 
+/* Keep a large verified source pool for question diversity, while still bounding
+   prompt size and request fan-out so one model is not overloaded. */
+const MAX_WIKIPEDIA_SEARCH_RESULTS = 24;
+const MAX_WIKIPEDIA_PAGES = 12;
+const MAX_SOURCES = 24;
+const MAX_PASSAGES = 24;
+const MAX_RELATED_TERMS = 32;
+const MAX_CONTEXT_CHARS = 4800;
+
 const STOP_SECTIONS = new Set([
   "see also",
   "references",
@@ -106,6 +115,14 @@ const STOP_SECTIONS = new Set([
   "works cited",
   "citations",
 ]);
+
+const FETCH_TIMEOUT_MS = 12_000;
+
+/** Every source fetch gets a hard deadline: one stalled socket must not hang generation forever. */
+async function timedFetch(url: string): Promise<Response> {
+  const signal = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(FETCH_TIMEOUT_MS) : undefined;
+  return signal ? fetch(url, { signal }) : fetch(url);
+}
 
 function cleanWhitespace(text: string) {
   return text.replace(/\r/g, "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
@@ -234,7 +251,7 @@ async function searchWikipedia(query: string, what?: "text"): Promise<WikiSearch
     action: "query",
     generator: "search",
     gsrsearch: query,
-    gsrlimit: "6",
+    gsrlimit: String(MAX_WIKIPEDIA_SEARCH_RESULTS),
     prop: "extracts|description|info",
     inprop: "url",
     explaintext: "1",
@@ -245,7 +262,7 @@ async function searchWikipedia(query: string, what?: "text"): Promise<WikiSearch
   });
   if (what) params.set("gsrwhat", what);
 
-  const response = await fetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
+  const response = await timedFetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
   if (!response.ok) throw new Error(`Wikipedia returned HTTP ${response.status}.`);
   const data = (await response.json()) as { query?: { pages?: Record<string, WikiSearchPage> } };
   const pages = Object.values(data.query?.pages ?? {});
@@ -264,7 +281,7 @@ async function fetchFullWikipediaArticle(pageid: number): Promise<string> {
     format: "json",
     origin: "*",
   });
-  const response = await fetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
+  const response = await timedFetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
   if (!response.ok) return "";
   const data = (await response.json()) as { query?: { pages?: Record<string, { extract?: string }> } };
   return data.query?.pages?.[String(pageid)]?.extract ?? "";
@@ -282,7 +299,7 @@ async function fetchWikipediaCategories(pageids: number[]): Promise<string[]> {
     origin: "*",
   });
   try {
-    const response = await fetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
+    const response = await timedFetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
     if (!response.ok) return [];
     const data = (await response.json()) as { query?: { pages?: Record<string, WikiCategoryPage> } };
     const names = Object.values(data.query?.pages ?? {}).flatMap((page) => page.categories ?? []).map((category) => category.title.replace(/^Category:/i, "").trim());
@@ -313,7 +330,7 @@ async function fetchWikipediaByTitle(title: string): Promise<WikiSearchPage | nu
     origin: "*",
   });
   try {
-    const response = await fetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
+    const response = await timedFetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
     if (!response.ok) return null;
     const data = (await response.json()) as { query?: { pages?: Record<string, WikiSearchPage> } };
     const page = Object.values(data.query?.pages ?? {}).find(
@@ -325,7 +342,7 @@ async function fetchWikipediaByTitle(title: string): Promise<WikiSearchPage | nu
   }
 }
 
-/** Encyclopedia pool: lead article in full + the two next-best articles in full. */
+/** Encyclopedia pool: lead article + many next-best articles in full. */
 async function fetchWikipediaBundle(subject: string): Promise<SourceBundle> {
   let pages: WikiSearchPage[] = [];
   try {
@@ -346,17 +363,17 @@ async function fetchWikipediaBundle(subject: string): Promise<SourceBundle> {
   }
   if (pages.length === 0) return EMPTY_BUNDLE;
 
-  // Fetch the lead article plus the two secondary articles' full bodies in one
-  // parallel sweep — full bodies give the model real breadth instead of three
-  // rewordings of the same intro.
-  const bodies = await Promise.allSettled(pages.slice(0, 3).map((page) => fetchFullWikipediaArticle(page.pageid)));
+  // Fetch a wider page pool in one parallel sweep — full bodies give the model
+  // real breadth instead of rewordings of the same intro.
+  const selectedPages = pages.slice(0, MAX_WIKIPEDIA_PAGES);
+  const bodies = await Promise.allSettled(selectedPages.map((page) => fetchFullWikipediaArticle(page.pageid)));
   const bodyFor = (index: number) => (bodies[index]?.status === "fulfilled" ? bodies[index].value : "");
 
   const sources: InternetSource[] = [];
   const passages: ResearchPassage[] = [];
   const relatedTerms: string[] = [];
 
-  pages.slice(0, 3).forEach((page, index) => {
+  selectedPages.forEach((page, index) => {
     const url = page.fullurl || wikiUrl(page.title);
     const makePassage = (): ResearchPassage | null => {
       const fullBody = bodyFor(index);
@@ -374,7 +391,7 @@ async function fetchWikipediaBundle(subject: string): Promise<SourceBundle> {
     relatedTerms.push(page.title);
   });
 
-  const categories = await fetchWikipediaCategories(pages.slice(0, 2).map((page) => page.pageid));
+  const categories = await fetchWikipediaCategories(selectedPages.map((page) => page.pageid));
   relatedTerms.push(...categories);
 
   return { sources, passages, relatedTerms };
@@ -392,7 +409,7 @@ async function fetchCountriesBundle(subject: string): Promise<SourceBundle> {
 
   for (const endpoint of endpoints) {
     try {
-      const response = await fetch(endpoint);
+      const response = await timedFetch(endpoint);
       if (!response.ok) continue;
       const data = (await response.json()) as unknown;
       if (!Array.isArray(data)) continue;
@@ -440,7 +457,7 @@ async function fetchCountriesBundle(subject: string): Promise<SourceBundle> {
 async function fetchDictionaryBundle(subject: string): Promise<SourceBundle> {
   if (!isWordishSubject(subject)) return EMPTY_BUNDLE;
   try {
-    const response = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(subject.trim())}`);
+    const response = await timedFetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(subject.trim())}`);
     if (!response.ok) return EMPTY_BUNDLE;
     const data = (await response.json()) as DictionaryEntry[];
     const entry = Array.isArray(data) ? data[0] : undefined;
@@ -492,7 +509,7 @@ async function fetchWiktionaryBundle(subject: string): Promise<SourceBundle> {
       format: "json",
       origin: "*",
     });
-    const response = await fetch(`https://en.wiktionary.org/w/api.php?${params.toString()}`);
+    const response = await timedFetch(`https://en.wiktionary.org/w/api.php?${params.toString()}`);
     if (!response.ok) return EMPTY_BUNDLE;
     const data = (await response.json()) as { query?: { pages?: Record<string, WikiExtractPage> } };
     const page = Object.values(data.query?.pages ?? {}).find((candidate) => candidate.extract?.trim());
@@ -518,7 +535,7 @@ async function fetchFallbackWebFacts(subject: string): Promise<InternetSource[]>
 
   try {
     const ddgParams = new URLSearchParams({ q: subject, format: "json", no_html: "1", skip_disambig: "1" });
-    const ddgRes = await fetch(`https://api.duckduckgo.com/?${ddgParams.toString()}`);
+    const ddgRes = await timedFetch(`https://api.duckduckgo.com/?${ddgParams.toString()}`);
     if (ddgRes.ok) {
       const ddg = (await ddgRes.json()) as {
         Heading?: string;
@@ -552,7 +569,7 @@ async function fetchFallbackWebFacts(subject: string): Promise<InternetSource[]>
   if (sources.length === 0) {
     try {
       const wdParams = new URLSearchParams({ action: "wbsearchentities", search: subject, language: "en", limit: "5", format: "json", origin: "*" });
-      const wdRes = await fetch(`https://www.wikidata.org/w/api.php?${wdParams.toString()}`);
+      const wdRes = await timedFetch(`https://www.wikidata.org/w/api.php?${wdParams.toString()}`);
       if (wdRes.ok) {
         const wd = (await wdRes.json()) as { search?: Array<{ label?: string; description?: string; concepturi?: string }> };
         const items = (wd.search ?? []).filter((entry) => entry.label && entry.description);
@@ -649,22 +666,22 @@ export async function fetchInternetResearch(subject: string): Promise<InternetRe
       sources: fallbackSources,
       passages: fallbackPassages,
       relatedTerms: fallbackTerms.filter((term, index, all) => all.findIndex((candidate) => candidate.toLocaleLowerCase() === term.toLocaleLowerCase()) === index),
-      context: fallbackPassages.map((passage, index) => `[Source ${index + 1}: ${passage.title}]\n${passage.text}`).join("\n\n").slice(0, 4800),
+      context: fallbackPassages.map((passage, index) => `[Source ${index + 1}: ${passage.title}]\n${passage.text}`).join("\n\n").slice(0, MAX_CONTEXT_CHARS),
     };
     return research;
   }
 
   const context = passages
-    .slice(0, 6)
+    .slice(0, MAX_PASSAGES)
     .map((passage, index) => `[Source ${index + 1}: ${passage.title}]\n${passage.text}`)
     .join("\n\n")
-    .slice(0, 4800);
+    .slice(0, MAX_CONTEXT_CHARS);
 
   const research: InternetResearch = {
     subject: trimmed,
-    sources: sources.slice(0, 5),
-    passages: passages.slice(0, 6),
-    relatedTerms: relatedTerms.slice(0, 16),
+    sources: sources.slice(0, MAX_SOURCES),
+    passages: passages.slice(0, MAX_PASSAGES),
+    relatedTerms: relatedTerms.slice(0, MAX_RELATED_TERMS),
     context,
   };
 

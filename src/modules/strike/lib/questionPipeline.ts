@@ -4,10 +4,10 @@
  *   • `current` — the question on screen being answered right now
  *   • `next`    — the question being generated behind the scenes
  *
- * Q1 is generated immediately. While the user answers Q1, both loaded models
- * race in parallel to generate Q2. When Q1 is answered, Q2 is shown immediately
- * and both loaded models start generating Q3. If `next` isn't ready yet, the
- * player briefly sees a loading state while it finishes.
+ * Q1 is generated immediately. While the user answers Q1, the single resident
+ * model generates Q2 from many cached sources. When Q1 is answered, Q2 is shown
+ * immediately and Q3 is generated. If `next` isn't ready yet, the player briefly
+ * sees a loading state while it finishes.
  *
  * Every generated question passes through the same validation, prompt
  * persistence (recordPrompt) and fact memory (recordQuestionFact) as the
@@ -15,12 +15,8 @@
  */
 import type { Difficulty, Question } from "../types";
 import {
-  ensurePipelineModels,
   generateOneWithWebLLM,
-  generateOneWithWebLLMDual,
   loadedWebLLMModels,
-  webLLMReady,
-  WEBLLM_FAST_MODEL,
 } from "./ai";
 import type { InternetResearch } from "./internetResearch";
 import { QUESTION_ASPECTS, factKeyForQuestion, type QuestionSteer } from "./quizGeneration";
@@ -133,13 +129,13 @@ export function advanceToNext(): Question | null {
   promoted.factKey = factKey;
   recordQuestionFact(pipelineSubject, factKey);
 
-  // Start generating the following question with both loaded models in parallel.
+  // Start generating the following question in the background.
   void generateNextSlot();
 
   return promoted;
 }
 
-/** Generate the next question in the `next` slot using both loaded models in parallel.
+/** Generate the next question in the `next` slot using the single resident model.
  *  This runs in the background while the player answers the current question. */
 async function generateNextSlot(): Promise<void> {
   if (generationInFlight) return;
@@ -148,7 +144,7 @@ async function generateNextSlot(): Promise<void> {
   generationInFlight = true;
 
   try {
-    // Use both loaded models in parallel for this slot when available.
+    // Use the single resident model for this slot.
     const models = await resolvePipelineModels();
     if (models.length === 0) {
       nextSlot = { question: null, model: "", status: "empty", error: "No WebLLM models loaded" };
@@ -158,7 +154,7 @@ async function generateNextSlot(): Promise<void> {
     const model = models[0];
     modelTurn += 1;
 
-    nextSlot = { question: null, model: models.length > 1 ? models.join(" + ") : model, status: "generating", error: null };
+    nextSlot = { question: null, model, status: "generating", error: null };
 
     // Build steering for this slot.
     const shift = facetIndex + modelTurn;
@@ -184,26 +180,16 @@ async function generateNextSlot(): Promise<void> {
     let question: Question | null = null;
     for (let attemptIndex = 0; attemptIndex < 2 && !question; attemptIndex += 1) {
       try {
-        const generated = models.length > 1
-          ? await generateOneWithWebLLMDual(
-            model,
-            pipelineSubject,
-            pipelineDifficulty!,
-            cachedResearch,
-            exclude,
-            shift + attemptIndex,
-            { ...steer, answerHint: (shift + attemptIndex) % 4 },
-          )
-          : await generateOneWithWebLLM(
-            model,
-            pipelineSubject,
-            pipelineDifficulty!,
-            cachedResearch,
-            exclude,
-            shift + attemptIndex,
-            false,
-            { ...steer, answerHint: (shift + attemptIndex) % 4 },
-          );
+        const generated = await generateOneWithWebLLM(
+          model,
+          pipelineSubject,
+          pipelineDifficulty!,
+          cachedResearch,
+          exclude,
+          shift + attemptIndex,
+          false,
+          { ...steer, answerHint: (shift + attemptIndex) % 4 },
+        );
         question = generated;
       } catch { /* try again, then give up silently */ }
     }
@@ -224,16 +210,11 @@ async function generateNextSlot(): Promise<void> {
   }
 }
 
-/** Resolve the model set for the pipeline (primary + fast companion). */
-async function resolvePipelineModels(): Promise<string[]> {
-  const wanted = [...new Set([pipelinePrimaryModel, WEBLLM_FAST_MODEL])].filter(Boolean);
-  const loadedBefore = loadedWebLLMModels();
-  if (wanted.length > 1 && !wanted.every((model) => loadedBefore.includes(model))) {
-    await ensurePipelineModels(wanted);
-  }
+/** Resolve the single resident model for the pipeline. */
+function resolvePipelineModels(): string[] {
+  const wanted = [...new Set([pipelinePrimaryModel])].filter(Boolean);
   const loaded = loadedWebLLMModels();
   const available = wanted.filter((m) => loaded.includes(m));
-  // If only one model is loaded, just use it for both slots.
   return available.length > 0 ? available : loaded;
 }
 
@@ -247,11 +228,6 @@ export async function seedRelayPipeline(params: RelayParams): Promise<Question> 
 
   const primaryModel = params.primaryModel;
   const model = models.includes(primaryModel) ? primaryModel : models[0];
-
-  // Ensure models are loaded.
-  if (!webLLMReady([model])) {
-    await ensurePipelineModels([model, ...models.filter((m) => m !== model)]);
-  }
 
   // Generate the first question directly (not via background slot).
   const shift = facetIndex;
@@ -304,7 +280,7 @@ export async function seedRelayPipeline(params: RelayParams): Promise<Question> 
 
   currentSlot = { question, model, status: "ready", error: null };
 
-  // Immediately start generating the next question with both loaded models in parallel.
+  // Immediately start generating the next question in the background.
   void generateNextSlot();
 
   return question;

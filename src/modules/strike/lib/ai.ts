@@ -8,11 +8,10 @@ import { openRouterChat } from "@/shared/openrouter";
 export { signInToPuter, signOutOfPuter, getPuterUser } from "@/shared/puter";
 
 export const WEBLLM_MODELS = [
-  { id: "gemma-4-E2B-it-q4f16_1-MLC", name: "Gemma 4 E2B", note: "Fast companion · about 3.5 GB GPU memory", badge: "Fast" },
-  { id: "Qwen3-8B-q4f16_1-MLC", name: "Qwen3 8B", note: "Stronger reasoning · about 5.7 GB GPU memory", badge: "Strong" },
+  { id: "gemma-4-E2B-it-q4f16_1-MLC", name: "Gemma 4 E2B", note: "Single on-device model · about 3.5 GB GPU memory", badge: "Fast" },
 ];
 
-// Fast companion model used together with the strong model in dual mode.
+// Single on-device model used for all question generation.
 export const WEBLLM_FAST_MODEL = "gemma-4-E2B-it-q4f16_1-MLC";
 
 export const OPENROUTER_MODELS = [
@@ -197,8 +196,7 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
 }
 
 // Best-effort loader for the background question pipeline: grows the engine's
-// model set (e.g. to Gemma 4 + Qwen3 8B so questions can be generated in
-// parallel). On any failure the previously loaded set is
+// model set. On any failure the previously loaded set is
 // restored, so the app never ends up without a usable model.
 export async function ensurePipelineModels(wanted: string[]): Promise<string[]> {
   if (!supportsWebGPU()) return loadedWebLLMModels();
@@ -347,49 +345,7 @@ export async function generateOneWithWebLLM(
   return webLLMQuestionOnce(model, subject, difficulty, research, excludePrompts, facetIndex, reinforceTopic, steer);
 }
 
-// Dual-model mode: the fast Gemma 4 model and the strong Qwen3 model both
-// generate the same grounded question at the same time (each loaded model has
-// its own lock in WebLLM, so requests overlap). The first output that passes
-// topic + anti-hallucination validation wins; the other is discarded.
-export async function generateOneWithWebLLMDual(
-  strongModel: string,
-  subject: string,
-  difficulty: Difficulty,
-  research: InternetResearch,
-  excludePrompts: string[],
-  facetIndex: number,
-  steer: QuestionSteer = {}
-): Promise<Question> {
-  const models = [...new Set([WEBLLM_FAST_MODEL, strongModel])];
-  if (!webLLMReady(models)) throw new Error("Dual WebLLM models are not loaded yet.");
-
-  const attempts = models.map((model) =>
-    webLLMQuestionOnce(model, subject, difficulty, research, excludePrompts, facetIndex, false, steer)
-  );
-
-  const question = await firstValid(attempts);
-  return question;
-}
-
-function firstValid<T>(attempts: Promise<T>[]): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const errors: unknown[] = [];
-    let rejected = 0;
-
-    for (const attempt of attempts) {
-      attempt.then(resolve, (error: unknown) => {
-        errors.push(error);
-        rejected += 1;
-
-        if (rejected === attempts.length) {
-          const message = errors.map((caught) => getErrorMessage(caught, "unknown error")).join(" | ");
-          reject(new Error(`Both WebLLM models failed validation/generation: ${message}`));
-        }
-      });
-    }
-  });
-}
-
+// Single-model mode: one resident Gemma 4 model handles question generation.
 export async function generateOneWithOpenRouter(
   key: string,
   model: string,

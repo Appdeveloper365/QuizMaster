@@ -21,12 +21,11 @@ export const DEFAULT_PROFILE: Profile = {
 
 export const DEFAULT_AI_SETTINGS: AISettings = {
   provider: "webllm",
-  webllmModel: "Qwen3-8B-q4f16_1-MLC",
+  webllmModel: "gemma-4-E2B-it-q4f16_1-MLC",
   openRouterModel: "qwen/qwen3.5-9b",
   autoPreload: true,
   rememberKey: false,
   modelCustomized: false,
-  webllmDual: false,
 };
 
 export function loadProfile(): Profile {
@@ -47,7 +46,7 @@ export function loadAISettings(): AISettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_AI_SETTINGS;
     const saved = { ...DEFAULT_AI_SETTINGS, ...JSON.parse(raw) } as AISettings;
-    if (saved.webllmModel !== "Qwen3-8B-q4f16_1-MLC" && saved.webllmModel !== "gemma-4-E2B-it-q4f16_1-MLC") {
+    if (saved.webllmModel !== "gemma-4-E2B-it-q4f16_1-MLC") {
       saved.webllmModel = DEFAULT_AI_SETTINGS.webllmModel;
     }
     return saved;

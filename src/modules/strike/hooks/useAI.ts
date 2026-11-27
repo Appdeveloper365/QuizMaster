@@ -10,7 +10,6 @@ import {
   getPuterUser,
   isWebLLMCached,
   loadWebLLM,
-  WEBLLM_FAST_MODEL,
   webLLMReady,
   signInToPuter,
   signOutOfPuter,
@@ -77,7 +76,7 @@ export function useAI() {
     setPuterChecked(true);
   }, []);
 
-  const preload = useCallback(async (model = settings.webllmModel, opts?: { dual?: boolean }) => {
+  const preload = useCallback(async (model = settings.webllmModel) => {
     if (!supportsWebGPU()) {
       const message = "WebGPU is unavailable on this device or browser. Use Puter, OpenRouter, or the offline hint bank instead.";
       setProgress({ status: "unsupported", progress: 0, text: message, model });
@@ -85,14 +84,13 @@ export function useAI() {
     }
     // Callers that just changed settings pass the fresh value explicitly —
     // this callback still closes over the previous render's `settings`.
-    const dual = opts?.dual ?? settings.webllmDual;
-    const models = dual && model !== WEBLLM_FAST_MODEL ? [WEBLLM_FAST_MODEL, model] : [model];
+    const models = [model];
     loadingRef.current = true;
     setError("");
-    setProgress({ status: "loading", progress: 0, text: models.length > 1 ? `Checking cache for ${models.length} models…` : "Checking the local model cache…", model });
+    setProgress({ status: "loading", progress: 0, text: "Checking the local model cache…", model });
     try {
       await loadWebLLM(models, (value, text) => setProgress({ status: value >= 1 ? "ready" : "loading", progress: value, text, model }));
-      setProgress({ status: "ready", progress: 1, text: models.length > 1 ? `Ready · ${models.length} models loaded (relay pipeline active)` : "Ready on this device · persistent cache active", model });
+      setProgress({ status: "ready", progress: 1, text: "Ready on this device · persistent cache active", model });
     } catch (caught) {
       const message = getErrorMessage(caught, "The local model could not be loaded.");
       setProgress({ status: "error", progress: 0, text: message, model });
@@ -101,7 +99,7 @@ export function useAI() {
     } finally {
       loadingRef.current = false;
     }
-  }, [settings.webllmModel, settings.webllmDual]);
+  }, [settings.webllmModel]);
 
   useEffect(() => {
     let active = true;
@@ -225,8 +223,7 @@ export function useAI() {
 
         if (settings.provider === "webllm") {
           if (!research) throw new Error("WebLLM needs live internet sources to avoid hallucinations. Check your connection.");
-          const dualModels = settings.webllmDual && settings.webllmModel !== WEBLLM_FAST_MODEL ? [WEBLLM_FAST_MODEL, settings.webllmModel] : [settings.webllmModel];
-          if (!webLLMReady(dualModels) || progress.status !== "ready") {
+          if (!webLLMReady([settings.webllmModel]) || progress.status !== "ready") {
             setGenerationStage("Loading local WebLLM model…");
             await preload(settings.webllmModel);
           }
@@ -341,8 +338,7 @@ export function useAI() {
 
       let generated: Question;
       if (settings.provider === "webllm") {
-        const dualModels = settings.webllmDual && settings.webllmModel !== WEBLLM_FAST_MODEL ? [WEBLLM_FAST_MODEL, settings.webllmModel] : [settings.webllmModel];
-        if (!webLLMReady(dualModels) || progress.status !== "ready") {
+        if (!webLLMReady([settings.webllmModel]) || progress.status !== "ready") {
           setGenerationStage("Loading local WebLLM model…");
           await preload(settings.webllmModel);
         }

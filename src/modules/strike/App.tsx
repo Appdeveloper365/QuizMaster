@@ -247,18 +247,6 @@ export default function App({ onBack }: AppProps) {
                 ) : (
                   <button className="mini-btn" onClick={() => void ai.preload(ai.settings.webllmModel).catch(() => undefined)}>Load WebLLM model</button>
                 )}
-                <label className="mini-dual">
-                  <input
-                    type="checkbox"
-                    checked={ai.settings.webllmDual}
-                    onChange={(event) => {
-                      const dual = event.target.checked;
-                      ai.updateSettings({ webllmDual: dual });
-                      void ai.preload(ai.settings.webllmModel, { dual }).catch(() => undefined);
-                    }}
-                  />
-                  Dual-model generation (Gemma 4 + Qwen3 8B race in parallel)
-                </label>
                 {/* Relay pipeline status */}
                 <div className="mini-pipeline-status">
                   <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "4px" }}>Relay pipeline</div>
@@ -276,7 +264,7 @@ export default function App({ onBack }: AppProps) {
                     {nextError && <span style={{ fontSize: "11px", color: "#f87171" }}>{nextError}</span>}
                   </div>
                 </div>
-                <p className="mini-note">Relay pipeline: Q1 shown now · both loaded models generate Q2 in parallel behind the scenes · shown when Q1 is answered · first valid question wins.</p>
+                <p className="mini-note">Relay pipeline: one resident model · many sources · Q1 shown now · Q2 generated behind the scenes · shown when Q1 is answered.</p>
               </div>
             )}
 
