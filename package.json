@@ -4,16 +4,30 @@
   "version": "1.0.0",
   "type": "module",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.22.0"
   },
   "scripts": {
     "dev": "vite",
     "fetch:model": "node scripts/fetch-model.mjs",
-  "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+
+    "build": "npm run build:pwa",
+    "build:pwa": "npm run typecheck && vite build --outDir dist --emptyOutDir",
+    "postbuild:pwa": "node scripts/prune-apple-double.mjs dist && node scripts/check-pwa-assets.mjs dist",
+    "clean:pwa": "node scripts/clean-build.mjs dist",
+
+    "build:app": "npm run typecheck && vite build --outDir dist-app --emptyOutDir",
+    "postbuild:app": "node scripts/prune-apple-double.mjs dist-app",
+    "sync:app": "npm run build:app && cap sync android",
+    "apk:assemble": "cd android && ./gradlew assembleDebug",
+    "build:apk": "npm run sync:app && npm run apk:assemble",
+    "clean:app": "node scripts/clean-build.mjs dist-app android/app/src/main/assets/public android/app/src/main/assets/capacitor.config.json android/app/src/main/assets/capacitor.plugins.json android/app/src/main/res/xml/config.xml android/app/build android/build android/.gradle android/capacitor-cordova-android-plugins",
+    "apk:clean": "npm run clean:app",
+
+    "clean": "npm run clean:pwa && npm run clean:app"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.10",

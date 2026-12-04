@@ -170,7 +170,11 @@ async function main() {
 
   const grand = models.reduce((sum, model) => sum + model.sizeMB, 0);
   console.log(`\nDone${dryRun ? " (dry run — nothing written)" : ""}: ${models.length} model(s), ~${grand} MB added to the bundle.`);
-  console.log("The models ship under /models/<model_id>/ at runtime; the APK grows by the same amount on `npm run build` + `npx cap sync`.");
+  console.log(
+    "The models ship under /models/<model_id>/ at runtime. For the APK: `npm run build:apk` — the APK grows by the same amount. " +
+      "They are copied into dist-app/ (the APK's web assets) and, separately, into dist/ (the PWA build); drop them from the web deploy with " +
+      "`node scripts/clean-build.mjs dist/models` if you only ship them in the APK.",
+  );
 }
 
 main().catch((error) => fail(error?.message ?? String(error)));

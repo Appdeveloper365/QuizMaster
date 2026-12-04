@@ -16,7 +16,10 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== FONT_CACHE).map((k) => caches.delete(k))))
+      // Only retire QuizMaster's own caches. WebLLM keeps model artifacts in
+      // Cache Storage under its own names — deleting those would re-download
+      // gigabytes on every service-worker update.
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("quizmaster-") && k !== CACHE && k !== FONT_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -45,6 +48,11 @@ self.addEventListener("fetch", (event) => {
 
   /* Same-origin only. */
   if (url.origin !== self.location.origin) return;
+
+  /* Bundled model weights (/models/<id>/…) and the worker script itself are
+     left to WebLLM's own cache backend: a second multi-GB copy in the shell
+     cache buys nothing and can exhaust device storage. */
+  if (url.pathname.includes("/models/") || url.pathname.endsWith("/sw.js")) return;
 
   /* Navigations: network-first with a cached shell fallback (offline play). */
   if (req.mode === "navigate") {

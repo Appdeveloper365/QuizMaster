@@ -59,7 +59,8 @@ export default function App({ onBack }: { onBack?: () => void }) {
   const searchTimer = useRef<number | null>(null);
 
   useEffect(() => {
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    // The app-shell service worker is registered by the QuizMaster shell
+    // (src/main.tsx) so every module — and a Home-only install — gets it.
     // Guard one-time startup side effects (StrictMode double-invokes effects in dev).
     if (!booted) {
       booted = true;
