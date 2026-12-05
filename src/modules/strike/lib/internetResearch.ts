@@ -19,6 +19,12 @@
  * All adapters run in parallel, self-filter by token overlap against the
  * subject (an irrelevant pool returns nothing rather than junk), and the
  * results are ranked by domain relevance, deduped, and packed into passages.
+ *
+ * An on-device embedding model (shared/embeddings) then re-ranks the packed
+ * passages by semantic similarity to the subject, so the question pipeline
+ * focuses the generation model on the most relevant material first. The
+ * re-rank is best-effort: when embeddings are unavailable the domain ranking
+ * stands unchanged.
  */
 export interface InternetSource {
   title: string;
@@ -95,6 +101,12 @@ const EMPTY_BUNDLE: SourceBundle = { sources: [], passages: [], relatedTerms: []
 const researchCache = new Map<string, InternetResearch>();
 const RESEARCH_CACHE_LIMIT = 40;
 
+/** Drop all in-memory research results (used by the app-level "Delete Cache"
+ *  action; the next question simply re-researches the subject). */
+export function clearResearchCache(): void {
+  researchCache.clear();
+}
+
 /* Keep a large verified source pool for question diversity, while still bounding
    prompt size and request fan-out so one model is not overloaded. */
 const MAX_WIKIPEDIA_SEARCH_RESULTS = 24;
@@ -122,6 +134,17 @@ const FETCH_TIMEOUT_MS = 12_000;
 async function timedFetch(url: string): Promise<Response> {
   const signal = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(FETCH_TIMEOUT_MS) : undefined;
   return signal ? fetch(url, { signal }) : fetch(url);
+}
+
+/** Wikipedia rate-limits bursts (HTTP 429). Retry once after a short pause
+ *  instead of silently dropping a passage and degrading the grounding context. */
+async function timedFetchWithRetry(url: string, retries = 1): Promise<Response> {
+  let response = await timedFetch(url);
+  for (let attempt = 0; attempt < retries && response.status === 429; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+    response = await timedFetch(url);
+  }
+  return response;
 }
 
 function cleanWhitespace(text: string) {
@@ -178,12 +201,6 @@ function curateArticleBody(rawText: string, maxChars: number): string {
 }
 
 /* ── Domain detection ──────────────────────────────────────────────────── */
-
-const GEOGRAPHY_HINTS = /\b(countr|capital|cities|city|continent|ocean|sea|river|mountain|desert|lake|island|volcano|border|atlas|geograph|climate|peninsula|strait|canyon|archipelago|plateau|glacier|monsoon|rainforest|savanna|tundra)\b/i;
-
-function isGeographicSubject(subject: string): boolean {
-  return GEOGRAPHY_HINTS.test(subject);
-}
 
 const WORDISH_SUBJECT = /^[A-Za-z][A-Za-z'’-]*( [A-Za-z][A-Za-z'’-]*)?$/;
 
@@ -262,7 +279,7 @@ async function searchWikipedia(query: string, what?: "text"): Promise<WikiSearch
   });
   if (what) params.set("gsrwhat", what);
 
-  const response = await timedFetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
+  const response = await timedFetchWithRetry(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
   if (!response.ok) throw new Error(`Wikipedia returned HTTP ${response.status}.`);
   const data = (await response.json()) as { query?: { pages?: Record<string, WikiSearchPage> } };
   const pages = Object.values(data.query?.pages ?? {});
@@ -271,20 +288,29 @@ async function searchWikipedia(query: string, what?: "text"): Promise<WikiSearch
     .sort((a, b) => (a.index ?? 999) - (b.index ?? 999));
 }
 
-async function fetchFullWikipediaArticle(pageid: number): Promise<string> {
+/** Fetch all article bodies in ONE request. The previous per-page fan-out
+ *  (12 parallel `pageids` calls) reliably triggered Wikipedia HTTP 429, so
+ *  most passages were silently dropped and grounding collapsed to a single
+ *  paragraph. A batched `pageids=a|b|c` request returns every page at once. */
+async function fetchWikipediaArticles(pageids: number[]): Promise<Map<number, string>> {
+  const bodies = new Map<number, string>();
+  if (pageids.length === 0) return bodies;
   const params = new URLSearchParams({
     action: "query",
     prop: "extracts",
     explaintext: "1",
     exsectionformat: "wiki",
-    pageids: String(pageid),
+    pageids: pageids.join("|"),
     format: "json",
     origin: "*",
   });
-  const response = await timedFetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
-  if (!response.ok) return "";
+  const response = await timedFetchWithRetry(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
+  if (!response.ok) return bodies;
   const data = (await response.json()) as { query?: { pages?: Record<string, { extract?: string }> } };
-  return data.query?.pages?.[String(pageid)]?.extract ?? "";
+  for (const [id, page] of Object.entries(data.query?.pages ?? {})) {
+    if (typeof page.extract === "string") bodies.set(Number(id), page.extract);
+  }
+  return bodies;
 }
 
 async function fetchWikipediaCategories(pageids: number[]): Promise<string[]> {
@@ -299,7 +325,7 @@ async function fetchWikipediaCategories(pageids: number[]): Promise<string[]> {
     origin: "*",
   });
   try {
-    const response = await timedFetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
+    const response = await timedFetchWithRetry(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
     if (!response.ok) return [];
     const data = (await response.json()) as { query?: { pages?: Record<string, WikiCategoryPage> } };
     const names = Object.values(data.query?.pages ?? {}).flatMap((page) => page.categories ?? []).map((category) => category.title.replace(/^Category:/i, "").trim());
@@ -330,7 +356,7 @@ async function fetchWikipediaByTitle(title: string): Promise<WikiSearchPage | nu
     origin: "*",
   });
   try {
-    const response = await timedFetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
+    const response = await timedFetchWithRetry(`https://en.wikipedia.org/w/api.php?${params.toString()}`);
     if (!response.ok) return null;
     const data = (await response.json()) as { query?: { pages?: Record<string, WikiSearchPage> } };
     const page = Object.values(data.query?.pages ?? {}).find(
@@ -363,11 +389,12 @@ async function fetchWikipediaBundle(subject: string): Promise<SourceBundle> {
   }
   if (pages.length === 0) return EMPTY_BUNDLE;
 
-  // Fetch a wider page pool in one parallel sweep — full bodies give the model
-  // real breadth instead of rewordings of the same intro.
+  // Fetch a wider page pool in one batched sweep — full bodies give the model
+  // real breadth instead of rewordings of the same intro, without the 429s
+  // caused by one HTTP request per page.
   const selectedPages = pages.slice(0, MAX_WIKIPEDIA_PAGES);
-  const bodies = await Promise.allSettled(selectedPages.map((page) => fetchFullWikipediaArticle(page.pageid)));
-  const bodyFor = (index: number) => (bodies[index]?.status === "fulfilled" ? bodies[index].value : "");
+  const bodies = await fetchWikipediaArticles(selectedPages.map((page) => page.pageid));
+  const bodyFor = (index: number) => bodies.get(selectedPages[index].pageid) ?? "";
 
   const sources: InternetSource[] = [];
   const passages: ResearchPassage[] = [];
@@ -397,60 +424,87 @@ async function fetchWikipediaBundle(subject: string): Promise<SourceBundle> {
   return { sources, passages, relatedTerms };
 }
 
-/** Atlas/countries pool from REST Countries (capital, region, borders, …). */
-async function fetchCountriesBundle(subject: string): Promise<SourceBundle> {
-  const fields = "name,capital,region,subregion,population,area,currencies,languages,borders,cca3";
-  const endpoints = [
-    `https://restcountries.com/v3.1/name/${encodeURIComponent(subject)}?fields=${fields}`,
-    ...(isGeographicSubject(subject)
-      ? [`https://restcountries.com/v3.1/translation/${encodeURIComponent(subject)}?fields=${fields}`]
-      : []),
-  ];
+interface CountryAtlasEntry {
+  name?: string;
+  capital?: string;
+  currency?: string;
+  iso2?: string;
+  iso3?: string;
+}
 
-  for (const endpoint of endpoints) {
-    try {
-      const response = await timedFetch(endpoint);
-      if (!response.ok) continue;
-      const data = (await response.json()) as unknown;
-      if (!Array.isArray(data)) continue;
-      const matched = (data as CountryRecord[])
-        .filter((country) => countryNameMatches(subject, country))
-        .slice(0, 2);
-      if (matched.length === 0) continue;
+interface CountryAtlas {
+  entries: CountryAtlasEntry[];
+  currencyByIso: Map<string, string>;
+}
 
-      const sources: InternetSource[] = [];
-      const passages: ResearchPassage[] = [];
-      const relatedTerms: string[] = [];
+let countryAtlas: Promise<CountryAtlas> | null = null;
 
-      for (const country of matched) {
-        const common = country.name?.common?.trim();
-        if (!common) continue;
-        const official = country.name?.official?.trim() || common;
-        const url = country.cca3 ? `https://restcountries.com/v3.1/alpha/${country.cca3}` : "https://restcountries.com";
-
-        const facts: string[] = [];
-        facts.push(`${official} — ${country.region ?? ""}${country.subregion ? ` (${country.subregion})` : ""} region.`);
-        if (country.capital?.length) facts.push(`Capital: ${country.capital.join(", ")}.`);
-        if (typeof country.population === "number") facts.push(`Population: ${country.population.toLocaleString("en-US")}.`);
-        if (typeof country.area === "number") facts.push(`Area: ${country.area.toLocaleString("en-US")} km².`);
-        const languages = Object.values(country.languages ?? {});
-        if (languages.length) facts.push(`Languages: ${languages.join(", ")}.`);
-        const currencies = Object.entries(country.currencies ?? {})
-          .map(([code, currency]) => `${currency.name?.trim() || code}${currency.name?.trim() ? ` (${code})` : ""}`);
-        if (currencies.length) facts.push(`Currency: ${currencies.join(", ")}.`);
-        if (country.borders?.length) facts.push(`Borders: ${country.borders.join(", ")}.`);
-
-        const text = facts.join(" ");
-        passages.push({ title: `${common} — country & atlas facts`, url, text, via: "REST Countries" });
-        sources.push({ title: `${common} — country & atlas facts`, url, snippet: text.slice(0, 220), via: "REST Countries" });
-        relatedTerms.push(common, ...country.capital ?? [], country.region ?? "", country.subregion ?? "");
+/** CountriesNow serves country facts with CORS enabled. The old REST Countries
+ *  v3.1 endpoints 301-redirect to a host with no Access-Control-Allow-Origin,
+ *  so the whole atlas pool was invisible to browsers. The dataset is fetched
+ *  once and shared by every subject in the session. */
+function getCountryAtlas(): Promise<CountryAtlas> {
+  if (!countryAtlas) {
+    countryAtlas = (async () => {
+      const [capitalsResponse, currenciesResponse] = await Promise.all([
+        timedFetch("https://countriesnow.space/api/v0.1/countries/capital"),
+        timedFetch("https://countriesnow.space/api/v0.1/countries/currency"),
+      ]);
+      if (!capitalsResponse.ok) throw new Error(`CountriesNow returned HTTP ${capitalsResponse.status}.`);
+      const capitals = (await capitalsResponse.json()) as { error?: boolean; data?: CountryAtlasEntry[] };
+      const currencyByIso = new Map<string, string>();
+      if (currenciesResponse.ok) {
+        const currencies = (await currenciesResponse.json()) as { error?: boolean; data?: CountryAtlasEntry[] };
+        for (const entry of currencies.data ?? []) {
+          if (entry.iso3 && entry.currency) currencyByIso.set(entry.iso3, entry.currency);
+        }
       }
-
-      if (passages.length === 0) continue;
-      return { sources, passages, relatedTerms: relatedTerms.filter(Boolean) };
-    } catch { /* try the next endpoint */ }
+      return { entries: capitals.data ?? [], currencyByIso };
+    })().catch((error) => {
+      countryAtlas = null; // allow a later subject to retry
+      throw error;
+    });
   }
-  return EMPTY_BUNDLE;
+  return countryAtlas;
+}
+
+/** Atlas/countries pool (capital, currency, ISO code). */
+async function fetchCountriesBundle(subject: string): Promise<SourceBundle> {
+  try {
+    const { entries, currencyByIso } = await getCountryAtlas();
+    const matched = entries
+      .filter((entry) => entry.name && countryNameMatches(
+        subject,
+        { name: { common: entry.name }, cca3: entry.iso3 } as CountryRecord,
+      ))
+      .slice(0, 2);
+
+    const sources: InternetSource[] = [];
+    const passages: ResearchPassage[] = [];
+    const relatedTerms: string[] = [];
+
+    for (const country of matched) {
+      const common = country.name!.trim();
+      // Must be distinct from the Wikipedia article URL: passages are deduped
+      // by URL and the encyclopedia passage is pushed first.
+      const url = `https://countriesnow.space/api/v0.1/countries/capital?country=${encodeURIComponent(common)}`;
+      const currency = country.iso3 ? currencyByIso.get(country.iso3) : undefined;
+      const facts = [`${common} is a country.`];
+      if (country.capital) facts.push(`Capital: ${country.capital}.`);
+      if (currency) facts.push(`Currency: ${currency} (${country.iso3}).`);
+      if (country.iso2) facts.push(`ISO code: ${country.iso2}.`);
+
+      const text = facts.join(" ");
+      passages.push({ title: `${common} — country & atlas facts`, url, text, via: "CountriesNow" });
+      sources.push({ title: `${common} — country & atlas facts`, url, snippet: text.slice(0, 220), via: "CountriesNow" });
+      relatedTerms.push(common, country.capital ?? "", currency ?? "");
+    }
+
+    if (passages.length === 0) return EMPTY_BUNDLE;
+    return { sources, passages, relatedTerms: relatedTerms.filter(Boolean) };
+  } catch {
+    return EMPTY_BUNDLE;
+  }
 }
 
 /** Dictionary pool: dictionaryapi.dev definitions + synonyms. */
@@ -685,12 +739,34 @@ export async function fetchInternetResearch(subject: string): Promise<InternetRe
     context,
   };
 
-  // Cache only results that include an encyclopedia article. A dictionary-only
-  // result is a degraded fallback: caching it would pin the whole session to a
-  // one-line definition and make every generated question sound like a
-  // vocabulary quiz. Re-fetching gives the next attempt a chance at Wikipedia.
-  const hasEncyclopediaPassage = passages.some((passage) => passage.via === "Wikipedia");
-  if (hasEncyclopediaPassage) {
+  // Semantic re-rank (best-effort): reorder passages by embedding similarity
+  // to the subject so the generation model sees the most relevant material
+  // first. The encyclopedia lead always stays first — it is the subject's own
+  // article. Falls through unchanged when embeddings are unavailable.
+  try {
+    const { rankBySimilarity } = await import("@/shared/embeddings");
+    const pool = passages.slice(0, MAX_PASSAGES);
+    const ranked = await rankBySimilarity(trimmed, pool.map((passage) => `${passage.title}. ${passage.text.slice(0, 600)}`));
+    if (ranked && ranked.length === pool.length) {
+      const lead = pool[0];
+      const ordered = [lead, ...ranked.map((index) => pool[index]).filter((passage) => passage !== lead)];
+      research.passages = ordered;
+      research.context = ordered
+        .map((passage, index) => `[Source ${index + 1}: ${passage.title}]\n${passage.text}`)
+        .join("\n\n")
+        .slice(0, MAX_CONTEXT_CHARS);
+    }
+  } catch {
+    /* semantic re-rank is best-effort — domain ranking stands */
+  }
+
+  // Cache only *substantial* encyclopedia results. A one-passage result (the
+  // direct-title fallback after search/429 failures) is degraded: caching it
+  // pinned the entire session to a single paragraph, so 20 questions kept
+  // re-asking the same facts and validation rejected them as duplicates.
+  // Re-fetching gives the next attempt a chance at the full article pool.
+  const encyclopediaPassages = passages.filter((passage) => passage.via === "Wikipedia");
+  if (encyclopediaPassages.length >= 3) {
     if (researchCache.size >= RESEARCH_CACHE_LIMIT) {
       for (const key of researchCache.keys()) {
         researchCache.delete(key);

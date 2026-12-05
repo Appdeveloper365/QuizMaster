@@ -34,7 +34,7 @@ For a release APK, create a signing keystore, configure signing in `android/app/
 
 ## Optional: ship an on-device model inside the APK
 
-The on-device model (`gemma-4-E2B-it-q4f16_1-MLC`, the single model SageStrike generates with) can go into the APK so the app works on-device with **no first-run download**. `scripts/fetch-model.mjs` bundles that model by default; pass other WebLLM `model_id`s as arguments to bundle those instead:
+The on-device model (`Qwen3.5-4B-q4f16_1-MLC`, the single model SageStrike generates with) can go into the APK so the app works on-device with **no first-run download**. `scripts/fetch-model.mjs` bundles that model by default; pass other WebLLM `model_id`s as arguments to bundle those instead:
 
 ```bash
 npm run fetch:model        # downloads the model into public/models/ (resumes if interrupted)
@@ -51,5 +51,6 @@ This grows the APK by the model's size (the exact figure is printed by the scrip
 - The quiz, progression, and offline hints work without WebGPU.
 - WebLLM requires a WebGPU-capable Android System WebView and enough free GPU memory/storage for the model you select.
 - The first WebLLM load downloads real model artifacts over the network — unless that model was bundled into the APK (see above), in which case it loads locally with no download. Later loads reuse WebLLM's persistent Cache API storage. Data Saver disables automatic startup downloads.
-- SageStrike generates with one resident model (`gemma-4-E2B-it-q4f16_1-MLC`, ~3.5 GB GPU memory). BrainForge's helper list spans smaller to larger builds — Qwen3.5 0.8B and Llama 3.2 1B/3B, Qwen2.5 1.5B/3B/7B, and Llama 3.1 8B (manual download only) — so low-memory devices can pick a smaller helper in Settings.
+- SageStrike generates with one resident model (`Qwen3.5-4B-q4f16_1-MLC`, ~2.5 GB GPU memory). BrainForge's helper list spans smaller to larger builds — Qwen3.5 0.8B, Qwen3 1.7B, Qwen2.5 1.5B/3B/7B, Qwen3.5 4B/9B — so low-memory devices can pick a smaller helper in Settings.
+- On-device model weights are session-scoped: they are downloaded on first use and deleted from the browser/WebView cache when the app is closed, so stale weights never pile up. Each fresh start re-downloads (or loads instantly from the APK bundle, if the model was fetched at build time).
 - Puter sign-in and OpenRouter require network access. OpenRouter keys remain on the device and are sent only to OpenRouter.

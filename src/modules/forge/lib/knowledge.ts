@@ -89,12 +89,35 @@ async function fullText(title: string, signal?: AbortSignal): Promise<string> {
 
 const SUBTOPIC_BOOST = /\b(mechanics|dynamics|theory|physics|chemistry|biology|law|laws|principle|effect|equation|model|field|force|energy|wave|particle|system|process|structure|evolution|history|era|period|war|battle|empire|revolution|album|song|tour|film|series|championship|league|cup|award|style|genre|language|algorithm|method)\b/i;
 
+/* Topical-relevance guard for sub-topic selection. Mention count alone made
+ * unrelated articles look "core" — "Holocene" scored as a sub-topic of
+ * "Volcano" and produced six consecutive off-topic questions. A candidate
+ * that shares a content-word stem with the main title is clearly related;
+ * one that shares nothing must be discussed heavily in the article body to
+ * survive (e.g. "Crust", "Lava" for volcanoes). */
+function stemWord(word: string): string {
+  return word.replace(/(ies|es|s)$/, "");
+}
+
+function overlapsMainTitle(title: string, mainTokens: string[]): boolean {
+  const words = title.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 4);
+  return words.some((w) => {
+    const a = stemWord(w);
+    return mainTokens.some((m) => {
+      const b = stemWord(m);
+      // 5-char stem prefix: "volcanic"↔"volcano" match, "crust"↔"cruise" do not.
+      return a.length >= 5 && b.length >= 5 && (a.startsWith(b.slice(0, 5)) || b.startsWith(a.slice(0, 5)));
+    });
+  });
+}
+
 /** Broad subject → a spread of its CORE sub-topics, re-sampled each round. Core = linked from the lead
     AND mentioned repeatedly throughout the article (peripheral trivia is mentioned once). */
 export async function expandTopic(main: string, want: number, signal?: AbortSignal): Promise<string[]> {
   const [lead, similar, body] = await Promise.all([leadLinks(main, signal), moreLike(main, 12, signal), fullText(main, signal)]);
   const bodyLow = body.toLowerCase();
   const mainLow = main.toLowerCase();
+  const mainTokens = mainLow.split(/[^a-z]+/).filter((w) => w.length >= 4);
   const seen = new Set<string>([mainLow]);
   const uniq = (arr: string[]) => arr.filter((t) => { const k = t.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 
@@ -108,6 +131,10 @@ export async function expandTopic(main: string, want: number, signal?: AbortSign
     let score = mentions;
     if (clean.includes(mainLow) || mainLow.includes(clean)) score += 2; // "Astrophysics" for physics
     if (SUBTOPIC_BOOST.test(t)) score += 1.5;
+    // Topical relevance: reward title overlap with the main subject; penalise
+    // unrelated articles unless the body discusses them heavily.
+    if (overlapsMainTitle(t, mainTokens)) score += 3;
+    else if (mentions < 6) score -= 3;
     if (/^[A-Z][a-z]+ [A-Z][a-z]+$/.test(t) && mentions <= 2) score -= 2; // likely a person's name mentioned once
     if (/^(\d{4}|[A-Z]{2,})$/.test(t)) score -= 3;
     return { t, score, mentions };
@@ -211,6 +238,16 @@ function writeLS(key: string, k: Knowledge) {
     localStorage.setItem(LS_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     /* quota — ignore */
+  }
+}
+/** Drop every cached topic (memory + localStorage). Used by the app-level
+ *  "Delete Cache" action; the next fetch simply re-searches. */
+export function clearKnowledgeCache(): void {
+  memCache.clear();
+  try {
+    localStorage.removeItem(LS_KEY);
+  } catch {
+    /* storage can be unavailable in private contexts */
   }
 }
 function fromCache(category: string): Knowledge | null {

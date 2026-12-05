@@ -139,7 +139,7 @@ export default function App({ onBack }: AppProps) {
           <div className="mini-brand"><Bot size={20} /> SageStrike</div>
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             {onBack && <button type="button" className="mini-link" onClick={onBack}><Home size={12} /> Home</button>}
-            {session && <div className="mini-score">Score {session.score.toLocaleString()} · Shields {"♥".repeat(session.hearts)}</div>}
+            {session && <div className="mini-score">Score {session.score.toLocaleString()}{session.mode === "custom" ? " · Endless run" : ` · Shields ${"♥".repeat(session.hearts)}`}</div>}
           </div>
         </header>
 

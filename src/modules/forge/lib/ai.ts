@@ -10,6 +10,7 @@ import {
   recordAskedPrompt,
   recordQuestion,
 } from "./store";
+import { findSemanticDuplicate, rankBySimilarity } from "@/shared/embeddings";
 
 /* Live search is performed by the app and passed to WebLLM as retrieval context.
    Model-created questions are accepted only when their answer is supported by an
@@ -215,6 +216,21 @@ export class QuizSession {
           : "The internet search is unavailable. Connect to the internet and retry.");
       }
       this.grounded = true;
+      // Semantic source ranking (best-effort): reorder the fetched articles by
+      // embedding similarity to the topic so early questions come from the
+      // most relevant material. The main article (first source) stays first.
+      try {
+        const ranked = await rankBySimilarity(
+          this.category,
+          k.sources.map((source) => `${source.title}. ${source.extract.slice(0, 600)}`),
+        );
+        if (ranked && ranked.length === k.sources.length && ranked[0] === 0) {
+          const main = k.sources[0];
+          k.sources = [main, ...ranked.slice(1).map((index) => k.sources[index])];
+        }
+      } catch {
+        /* semantic ranking is best-effort — fetch order stands */
+      }
       this.sources = k.sources.map((s) => ({ title: s.title, url: s.url }));
       this.ev.onSources?.(this.sources, true);
       this.attempts.push(`Internet search: ${k.sources.length} related sources ready in ${Math.round(performance.now() - t0)} ms`);
@@ -257,7 +273,19 @@ export class QuizSession {
       this.generating = true;
       try {
         const q = await this.generateOneSynchronous(k, topic, index);
-        if (q) this.record(q, `${q.sourceTitle ?? ""}|${normalizeEvidence(q.sourceSentence ?? "")}`);
+        if (q) {
+          // Semantic dedup (best-effort): a paraphrase-level repeat of an
+          // earlier question is replaced by the deterministic extractive
+          // fallback rather than served to the player.
+          if (await this.isSemanticDuplicate(q)) {
+            const extracted = buildExtractiveQuestions(k, this.category, this.difficulty, 1, [...this.usedFacts]);
+            if (extracted[0]) {
+              this.record(extracted[0], `${extracted[0].sourceTitle}|${normalizeEvidence(extracted[0].sourceSentence ?? "")}`);
+              return extracted[0];
+            }
+          }
+          this.record(q, `${q.sourceTitle ?? ""}|${normalizeEvidence(q.sourceSentence ?? "")}`);
+        }
         return q;
       } finally {
         this.generating = false;
@@ -282,12 +310,10 @@ export class QuizSession {
           const q = await generateOneFast(
             this.ctx, k, topic, this.difficulty, index, this.asked, this.category
           );
-          console.error("[BATCH] iter", index, "buffer=", this.buffer.length, "q=", !!q, "dup=", q && this.isDuplicate(q));
-          if (q && !this.isDuplicate(q)) {
+          if (q && !this.isDuplicate(q) && !(await this.isSemanticDuplicate(q))) {
             this.commit(q, `${q.sourceTitle ?? ""}|${normalizeEvidence(q.sourceSentence ?? "")}`);
           } else {
             const extracted = buildExtractiveQuestions(k, this.category, this.difficulty, 1, [...this.usedFacts]);
-            console.error("[BATCH] extract=", !!(extracted && extracted[0]), "usedFacts=", this.usedFacts.size);
             if (extracted[0]) this.commit(extracted[0], `${extracted[0].sourceTitle}|${normalizeEvidence(extracted[0].sourceSentence ?? "")}`);
             else break;
           }
@@ -350,6 +376,16 @@ export class QuizSession {
     this.usedQuestionKeys.add(normalizeEvidence(q.q));
     recordAskedPrompt(q.q);
     recordQuestion({ topic: this.category, q: q.q, factKey });
+  }
+
+  /** Semantic duplicate check against everything asked this session and in
+   *  durable memory. Best-effort: when the embedding model is unavailable
+   *  this returns false and the lexical checks remain the source of truth. */
+  private async isSemanticDuplicate(q: Question): Promise<boolean> {
+    const pool = [...this.asked.slice(-12), ...[...this.usedQuestionKeys].slice(-12)];
+    if (!pool.length) return false;
+    const duplicate = await findSemanticDuplicate(q.q, pool);
+    return duplicate !== null;
   }
 
   /** Buffer a batch-generated question for the UI (pushed exactly once). */

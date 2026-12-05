@@ -21,6 +21,7 @@ import {
 import type { InternetResearch } from "./internetResearch";
 import { QUESTION_ASPECTS, factKeyForQuestion, type QuestionSteer } from "./quizGeneration";
 import { loadAskedPrompts, loadSubjectFacts, recordPrompt, recordQuestionFact } from "./storage";
+import { findSemanticDuplicate } from "@/shared/embeddings";
 
 /** Maximum number of questions pre-generated ahead (2-slot: current + next). */
 export const PIPELINE_DEPTH = 2;
@@ -190,6 +191,12 @@ async function generateNextSlot(): Promise<void> {
           false,
           { ...steer, answerHint: (shift + attemptIndex) % 4 },
         );
+        // Semantic dedup: the embedding model catches paraphrase-level repeats
+        // the lexical checks in parseSingleQuestion cannot see. Best-effort —
+        // when embeddings are unavailable this is a no-op and the lexical
+        // checks remain the source of truth.
+        const duplicateOf = await findSemanticDuplicate(generated.prompt, exclude.slice(-12));
+        if (duplicateOf) continue;
         question = generated;
       } catch { /* try again, then give up silently */ }
     }
@@ -263,6 +270,9 @@ export async function seedRelayPipeline(params: RelayParams): Promise<Question> 
         attemptIndex >= 1, // reinforceTopic on retries — tell the model to self-correct
         { ...steer, answerHint: (shift + attemptIndex) % 4 },
       );
+      // Semantic dedup against everything asked before (best-effort).
+      const duplicateOf = await findSemanticDuplicate(generated.prompt, exclude.slice(-12));
+      if (duplicateOf) continue;
       question = generated;
     } catch (caught) {
       lastError = caught instanceof Error ? caught : new Error(String(caught));

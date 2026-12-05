@@ -4,7 +4,7 @@ import { buildAppConfig, getBundledModels } from "@/shared/bundled";
 /* ─────────────────────────────────────────────────────────────
    WebLLM Precache Helper — on-device AI Assist models.
    On startup the app prefetches / precaches / preloads fast
-   Llama 3.1 + Qwen 3.5 builds in the BACKGROUND (low priority,
+   Qwen 3 / Qwen 3.5 builds in the BACKGROUND (low priority,
    after first paint) so the AI helper is instant + offline.
    Weights land in the browser Cache API / IndexedDB on first
    download; later launches load from cache in ~seconds.
@@ -14,6 +14,9 @@ import { buildAppConfig, getBundledModels } from "@/shared/bundled";
 
 function modelErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error ?? "");
+  if (/dynamically imported module|failed to fetch/i.test(message)) {
+    return "The on-device AI library could not load. Reload the page and try again — Puter and OpenRouter still work.";
+  }
   if (/cache|quota|storage|internal error/i.test(message)) {
     return "WebLLM could not save model files in browser storage. Free device storage or try again in Settings. Live-source quiz questions still work without the model.";
   }
@@ -31,12 +34,12 @@ export const MODELS: ModelSpec[] = [
     blurb: "Included in the app — loads instantly with no download.",
   },
   {
-    id: "Llama-3.2-1B-Instruct-q4f16_1-MLC",
-    label: "Llama 3.2 · 1B Turbo",
-    family: "Llama 3.2",
-    sizeMB: 663,
+    id: "Qwen3-1.7B-q4f16_1-MLC",
+    label: "Qwen 3 · 1.7B Turbo",
+    family: "Qwen 3",
+    sizeMB: 900,
     tier: "primary",
-    blurb: "Fastest helper — hints & explanations in <1s on most GPUs. Downloads on demand.",
+    blurb: "Fast helper — hints & explanations in <1s on most GPUs. Downloads on demand.",
   },
   {
     id: "Qwen2.5-3B-Instruct-q4f16_1-MLC",
@@ -47,12 +50,12 @@ export const MODELS: ModelSpec[] = [
     blurb: "Strong reasoning — best on-device quality for hard / expert rounds. Downloads on demand.",
   },
   {
-    id: "Llama-3.2-3B-Instruct-q4f16_1-MLC",
-    label: "Llama 3.2 · 3B Smart",
-    family: "Llama 3.2",
-    sizeMB: 1739,
+    id: "Qwen3.5-4B-q4f16_1-MLC",
+    label: "Qwen 3.5 · 4B Smart",
+    family: "Qwen 3.5",
+    sizeMB: 2400,
     tier: "primary",
-    blurb: "Default — deeper quiz generation. Included in the app, loads with no download.",
+    blurb: "Default — deeper quiz generation, same model SageStrike uses. Downloads on demand.",
   },
   {
     id: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
@@ -71,10 +74,10 @@ export const MODELS: ModelSpec[] = [
     blurb: "Desktop-grade quality. Auto-precaches on powerful devices.",
   },
   {
-    id: "Llama-3.1-8B-Instruct-q4f32_1-MLC",
-    label: "Llama 3.1 · 8B Pro",
-    family: "Llama 3.1",
-    sizeMB: 4700,
+    id: "Qwen3.5-9B-q4f16_1-MLC",
+    label: "Qwen 3.5 · 9B Pro",
+    family: "Qwen 3.5",
+    sizeMB: 5200,
     tier: "pro",
     blurb: "Desktop-grade. Manual download only (large).",
   },

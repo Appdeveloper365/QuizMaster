@@ -213,6 +213,16 @@ function similarityScore(a: Set<string>, b: Set<string>): number {
   return shared / (a.size + b.size - shared);
 }
 
+/** How much of the smaller token set is contained in the larger one. Jaccard
+ *  misses paraphrases with one extra word ("which gas is released" vs "which
+ *  gas do plants release"); containment catches them. */
+function containmentScore(a: Set<string>, b: Set<string>): number {
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const token of a) if (b.has(token)) shared += 1;
+  return shared / Math.min(a.size, b.size);
+}
+
 /* ── Option-shape guard ──
  * Small models sometimes answer "what is the difference…" style prompts with
  * four paragraph-length rewordings of the same statement. Every choice is a
@@ -220,7 +230,8 @@ function similarityScore(a: Set<string>, b: Set<string>): number {
  * tell the options apart. Trivia options must be short, same-category answers. */
 const MAX_OPTION_WORDS = 12;
 const MAX_OPTION_CHARS = 150;
-const NEAR_DUPLICATE_OPTION_SIMILARITY = 0.6;
+const NEAR_DUPLICATE_OPTION_SIMILARITY = 0.45;
+const NEAR_DUPLICATE_OPTION_CONTAINMENT = 0.6;
 
 function optionShapeProblem(options: string[]): string | null {
   const wordCounts = options.map((option) => option.trim().split(/\s+/).filter(Boolean).length);
@@ -236,17 +247,29 @@ function optionShapeProblem(options: string[]): string | null {
       const a = tokenSets[i];
       const b = tokenSets[j];
       if (!a.size || !b.size) continue;
-      let shared = 0;
-      for (const token of a) if (b.has(token)) shared += 1;
-      const jaccard = shared / (a.size + b.size - shared);
+      const jaccard = similarityScore(a, b);
       // Containment catches a short option folded into a longer one with extra
       // qualifiers ("diplomacy and military conquest" vs "combination of
       // diplomacy and military force to expand its territories") — the two
       // choices are effectively the same answer even though one is much longer.
-      const containment = shared / Math.min(a.size, b.size);
-      if (jaccard >= NEAR_DUPLICATE_OPTION_SIMILARITY || containment >= 0.75) {
+      const containment = containmentScore(a, b);
+      if (jaccard >= NEAR_DUPLICATE_OPTION_SIMILARITY || containment >= NEAR_DUPLICATE_OPTION_CONTAINMENT) {
         return "The question's choices overlapped so much that more than one was effectively correct. Please retry.";
       }
+    }
+  }
+
+  /* Four short choices that share the same two or more content words and differ
+   * only by a single trailing synonym ("oxygen gas release/emission/output/
+   * production") are not four answers — pairwise similarity stays below the
+   * thresholds above, so check the common skeleton explicitly. */
+  const commonSkeleton = [...tokenSets[0]].filter((token) => tokenSets.every((set) => set.has(token)));
+  if (commonSkeleton.length >= 2 && wordCounts.every((count) => count <= 6)) {
+    const differsByOneWord = tokenSets.every(
+      (set) => [...set].filter((token) => !commonSkeleton.includes(token)).length === 1,
+    );
+    if (differsByOneWord) {
+      return "All four choices shared the same words and differed only by a synonym. Please retry.";
     }
   }
 
@@ -380,6 +403,10 @@ export function parseSingleQuestion(
   const explanation = typeof candidate.explanation === "string" ? candidate.explanation.trim() : "";
 
   if (prompt.length < 16) throw new QualityCheckError("The generated question was too brief or vague. Please retry.");
+  // Question-shape guard: a "question" written as a statement ("Which process
+  // involves converting light energy into chemical energy.") is not phrased
+  // for a multiple-choice player — require an actual question mark.
+  if (!prompt.includes("?")) throw new QualityCheckError("The generated prompt was not phrased as a question. Please retry.");
   if (options.length !== 4 || options.some((option) => !option)) throw new QualityCheckError("The question does not have four complete choices. Please retry.");
   if (options.some((option) => LAZY_OPTION_PATTERN.test(option))) throw new QualityCheckError("The question used a generic placeholder choice. Please retry.");
   if (new Set(options.map((option) => option.toLocaleLowerCase())).size !== 4) throw new QualityCheckError("The question contains duplicate choices. Please retry.");
@@ -435,7 +462,10 @@ export function parseSingleQuestion(
     return out;
   };
   const promptTokens = stripSubject(topicTokenSet(prompt));
-  if (excludePrompts.some((previous) => similarityScore(promptTokens, stripSubject(topicTokenSet(previous))) >= 0.6)) {
+  if (excludePrompts.some((previous) => {
+    const previousTokens = stripSubject(topicTokenSet(previous));
+    return similarityScore(promptTokens, previousTokens) >= 0.6 || containmentScore(promptTokens, previousTokens) >= 0.6;
+  })) {
     throw new QualityCheckError("The question paraphrases a previously asked question. Please retry.");
   }
 

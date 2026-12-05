@@ -1,4 +1,6 @@
-import { Bot, Info, Sparkles } from "lucide-react";
+import { useState } from "react";
+import { Bot, Info, Sparkles, Trash2 } from "lucide-react";
+import { deleteTriviaCache, formatCacheSize } from "@/shared/triviaCache";
 
 const MODULES = [
   {
@@ -60,6 +62,22 @@ function ModuleCard({ module, onEnter }: ModuleCardProps) {
 }
 
 export function Home({ onEnter }: { onEnter: (id: string) => void }) {
+  const [cacheNote, setCacheNote] = useState<string | null>(null);
+
+  function handleDeleteCache() {
+    const ok = window.confirm(
+      "Delete the trivia cache?\n\nThis removes saved questions, asked-prompt history, fact memory and researched topics from both modules. AI model downloads are not affected.",
+    );
+    if (!ok) return;
+    const report = deleteTriviaCache();
+    setCacheNote(
+      report.keysRemoved > 0
+        ? `Trivia cache deleted · freed ${formatCacheSize(report.bytesFreed)}`
+        : "Trivia cache was already empty",
+    );
+    window.setTimeout(() => setCacheNote(null), 4000);
+  }
+
   return (
     <div className="quizhome">
       <div className="quizhome-head">
@@ -85,6 +103,14 @@ export function Home({ onEnter }: { onEnter: (id: string) => void }) {
       <p className="quizhome-foot">
         Each module shares the same QuizMaster package but loads its own styles and logic in isolation. Select a module to launch it.
       </p>
+
+      <div className="quizhome-cache">
+        <button type="button" className="quizhome-cache-btn" onClick={handleDeleteCache}>
+          <Trash2 size={14} />
+          <span>Delete Cache</span>
+        </button>
+        {cacheNote && <span className="quizhome-cache-note" role="status">{cacheNote}</span>}
+      </div>
     </div>
   );
 }

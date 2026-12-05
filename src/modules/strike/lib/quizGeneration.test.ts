@@ -248,6 +248,42 @@ describe("parseSingleQuestion: questions must stand alone (no passage/source ref
     expect(parsed.options[parsed.answer]).toBe("Chloroplast");
   });
 
+  it("rejects four short choices that differ only by a trailing synonym", () => {
+    const q = json({
+      prompt: "Which gas is released as a byproduct when water molecules are split?",
+      options: ["Oxygen gas release", "Oxygen gas emission", "Oxygen gas output", "Oxygen gas production"],
+      answer: 0,
+      hint: "It is the gas that aerobic animals breathe.",
+      explanation: "Photosynthesis converts carbon dioxide and water into glucose and oxygen, releasing it as a byproduct.",
+    });
+    expect(() => parseSingleQuestion(q, "Photosynthesis", 2, research, [])).toThrow(QualityCheckError);
+  });
+
+  it("rejects a paraphrase of a previously asked question even when Jaccard is below 0.6", () => {
+    const q = baseQuestion("Which gas do plants release when they split water molecules?", "Oxygen");
+    expect(() => parseSingleQuestion(
+      q,
+      "Photosynthesis",
+      2,
+      research,
+      ["Which gas is released as a byproduct when water molecules are split?"],
+    )).toThrow(QualityCheckError);
+  });
+
+  it("rejects a prompt written as a statement instead of a question", () => {
+    // Seen in the wild: the model emitted a definition ending in a period
+    // ("Which biological process involves converting light energy into
+    // chemical energy using light-absorbing pigments.") instead of a question.
+    const q = json({
+      prompt: "Which biological process involves converting light energy into chemical energy using light-absorbing pigments.",
+      options: ["Oxygenic photosynthesis", "Artificial photosynthesis", "Cellular respiration", "Anoxygenic photosynthesis"],
+      answer: 1,
+      hint: "Think about how plants capture sunlight.",
+      explanation: "Photosynthesis converts light energy into chemical energy using pigments.",
+    });
+    expect(() => parseSingleQuestion(q, "Photosynthesis", 2, research, [])).toThrow(QualityCheckError);
+  });
+
   it("still accepts a short, self-contained question with distinct options", () => {
     const q = json({
       prompt: "Where in the plant cell does photosynthesis occur?",

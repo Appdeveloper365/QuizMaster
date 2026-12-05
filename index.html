@@ -4,13 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#10131b" />
+    <!-- Security policy. Deliberately limited to directives that cannot break a
+         working build, because the two that would matter most cannot be
+         verified here:
+         · script-src / style-src — vite-plugin-singlefile inlines the whole app
+           into one inline <script>, so any script-src needs 'unsafe-inline'
+           (which removes the XSS protection it is supposed to provide) and a
+           wrong connect-src would silently break WebLLM/Puter at runtime.
+         · frame-ancestors — ignored by browsers inside a <meta> tag; it only
+           works as an HTTP header, which GitHub Pages cannot set.
+         Revisit with a real browser + the network panel before tightening. -->
+    <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'" />
     <meta name="description" content="QuizMaster is an AI quiz arena with two modules — SageStrike, a tactical campaign quiz, and BrainForge, an on-device WebLLM quiz — grounding questions in live sources with Puter, OpenRouter, and private WebLLM hints." />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet" />
+    <!-- Space Grotesk is BrainForge's --font-display (modules/forge/index.css);
+         without it here, every .font-display heading silently fell back to
+         system-ui. Weights match the font-bold/semibold usage in the module. -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sora:wght@600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <!-- iOS ignores the web app manifest icons, so install needs this. -->

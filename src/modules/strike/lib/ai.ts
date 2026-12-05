@@ -8,11 +8,14 @@ import { openRouterChat } from "@/shared/openrouter";
 export { signInToPuter, signOutOfPuter, getPuterUser } from "@/shared/puter";
 
 export const WEBLLM_MODELS = [
-  { id: "gemma-4-E2B-it-q4f16_1-MLC", name: "Gemma 4 E2B", note: "Single on-device model · about 3.5 GB GPU memory", badge: "Fast" },
+  { id: "Qwen3.5-4B-q4f16_1-MLC", name: "Qwen 3.5 · 4B", note: "Single on-device model · about 2.5 GB GPU memory", badge: "Fast" },
 ];
 
-// Single on-device model used for all question generation.
-export const WEBLLM_FAST_MODEL = "gemma-4-E2B-it-q4f16_1-MLC";
+// Single on-device model used for all question generation. Qwen3.5 4B is the
+// newest WebLLM-supported Qwen at a size that stays practical on-device
+// (Qwen3.5 9B needs ~5 GB of GPU memory; 0.8B/2B are too weak for grounded
+// quiz generation).
+export const WEBLLM_FAST_MODEL = "Qwen3.5-4B-q4f16_1-MLC";
 
 export const OPENROUTER_MODELS = [
   { id: "qwen/qwen3.5-9b", name: "Qwen3.5 9B", note: "Fast, low-latency helper" },
@@ -25,7 +28,26 @@ let loadedModels: string[] = [];
 let loadingModels: string[] = [];
 let loadingPromise: Promise<void> | null = null;
 
+/** A stuck on-device completion must never hold the relay pipeline forever.
+ *  The fallback pass gets the same budget, so a generation attempt is bounded. */
+const WEBLLM_QUESTION_TIMEOUT_MS = 30_000;
+
+async function withTimeout<T>(work: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s.`)), timeoutMs);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function getErrorMessage(caught: unknown, fallback: string): string {
+  if (caught instanceof Error && /dynamically imported module|failed to fetch/i.test(caught.message)) {
+    return "The on-device AI library could not load. Reload the page and try again — Puter and OpenRouter still work.";
+  }
   if (caught instanceof Error && caught.message.trim()) return caught.message;
   if (typeof caught === "string" && caught.trim()) return caught;
   if (caught && typeof caught === "object") {
@@ -77,6 +99,19 @@ export async function getCacheBackend(): Promise<"cache" | "indexeddb"> {
 
 export function supportsWebGPU() {
   return typeof navigator !== "undefined" && "gpu" in navigator;
+}
+
+/** Release the resident engine's GPU memory (used when the app closes so the
+ *  session-scoped model-cache cleanup can free everything). */
+export async function unloadWebLLMEngine(): Promise<void> {
+  if (!engine) return;
+  try {
+    await engine.unload();
+  } catch {
+    /* engine may already be gone */
+  }
+  engine = null;
+  loadedModels = [];
 }
 
 export function webLLMReady(models: string[]) {
@@ -313,15 +348,23 @@ async function webLLMQuestionOnce(
 
     let response;
     try {
-      response = await engine.chat.completions.create({
+      response = await withTimeout(engine.chat.completions.create({
         ...requestBase,
         response_format: { type: "json_object", schema: SINGLE_QUESTION_SCHEMA },
-      });
-    } catch {
-      response = await engine.chat.completions.create({
+      }), WEBLLM_QUESTION_TIMEOUT_MS, "Question generation");
+    } catch (caught) {
+      // A timed-out completion keeps running inside the engine and holds the
+      // per-model request lock, so every later request queues behind the
+      // zombie generation — observed in testing as latency climbing from 25s
+      // to 325s across a session. Interrupt the engine on timeout so the
+      // retry (and everything after it) starts from a clean request queue.
+      if (/timed out/i.test(String(caught instanceof Error ? caught.message : caught))) {
+        try { await engine.interruptGenerate(); } catch { /* engine may already be idle */ }
+      }
+      response = await withTimeout(engine.chat.completions.create({
         ...requestBase,
         response_format: { type: "json_object" },
-      });
+      }), WEBLLM_QUESTION_TIMEOUT_MS, "Question generation");
     }
 
     const text = cleanResponse(response.choices[0]?.message);

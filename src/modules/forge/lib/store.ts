@@ -12,18 +12,31 @@ export const DEFAULT_SETTINGS: Settings = {
   provider: "webllm",
   openrouterKey: "",
   openrouterModel: "openrouter/free",
-  webllmModel: "Llama-3.2-3B-Instruct-q4f16_1-MLC",
+  webllmModel: "Qwen3.5-4B-q4f16_1-MLC",
   sound: true,
 };
+
+/** On-device models this build offers. Anything outside this set (old
+ *  Llama defaults, retired builds) is migrated to the current default. */
+const OFFERED_MODELS = new Set([
+  "Qwen3.5-0.8B-q4f16_1-MLC",
+  "Qwen3-1.7B-q4f16_1-MLC",
+  "Qwen2.5-3B-Instruct-q4f16_1-MLC",
+  "Qwen3.5-4B-q4f16_1-MLC",
+  "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+  "Qwen2.5-7B-Instruct-q4f16_1-MLC",
+  "Qwen3.5-9B-q4f16_1-MLC",
+]);
 
 export function loadSettings(): Settings {
   try {
     const stored = JSON.parse(localStorage.getItem(S_KEY) ?? "{}") as Partial<Settings>;
     // Never restore a persisted OpenRouter key — it lives in memory only.
     const { openrouterKey, ...rest } = stored;
-    // Migrate the old 4.4 GB non-bundled default left in returning users'
-    // settings — bundled models load instantly instead.
-    if (rest.webllmModel === "Qwen2.5-7B-Instruct-q4f16_1-MLC") {
+    // Migrate settings that reference a model this build no longer offers
+    // (old Llama 3.2 defaults, the retired 4.4 GB Qwen2.5-7B default) —
+    // bundled/current models load instantly instead.
+    if (rest.webllmModel && !OFFERED_MODELS.has(rest.webllmModel)) {
       rest.webllmModel = DEFAULT_SETTINGS.webllmModel;
     }
     return { ...DEFAULT_SETTINGS, ...rest, openrouterKey: "" };

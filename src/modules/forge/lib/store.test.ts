@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   DEFAULT_SETTINGS,
   loadAskedPrompts,
+  loadSettings,
   recordAskedPrompt,
   loadQuestionHistory,
   saveGeneratedQuestion,
@@ -24,11 +25,17 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-describe("Forge: default model is the strong ~4GB on-device model", () => {
-  it("defaults to Qwen2.5-7B (the strong, heavier model)", () => {
-    expect(DEFAULT_SETTINGS.webllmModel).toBe("Llama-3.2-3B-Instruct-q4f16_1-MLC");
-    // The weak 1B model must no longer be the default.
+describe("Forge: default model is the strong ~2.5GB on-device model", () => {
+  it("defaults to Qwen3.5-4B (the strong default, same family as SageStrike)", () => {
+    expect(DEFAULT_SETTINGS.webllmModel).toBe("Qwen3.5-4B-q4f16_1-MLC");
+    // Retired Llama builds must no longer be the default.
+    expect(DEFAULT_SETTINGS.webllmModel).not.toBe("Llama-3.2-3B-Instruct-q4f16_1-MLC");
     expect(DEFAULT_SETTINGS.webllmModel).not.toBe("Llama-3.2-1B-Instruct-q4f16_1-MLC");
+  });
+
+  it("migrates a persisted retired Llama model to the current default", () => {
+    localStorage.setItem("bf_settings_v1", JSON.stringify({ webllmModel: "Llama-3.2-3B-Instruct-q4f16_1-MLC" }));
+    expect(loadSettings().webllmModel).toBe("Qwen3.5-4B-q4f16_1-MLC");
   });
 });
 

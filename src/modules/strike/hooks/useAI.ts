@@ -30,6 +30,7 @@ import {
 } from "../lib/questionPipeline";
 import { loadAISettings, loadAskedPrompts, loadOpenRouterKey, loadSubjectFacts, recordPrompt, recordQuestionFact, saveAISettings, saveOpenRouterKey, loadQuestionHistory, saveQuestionHistory } from "../lib/storage";
 import { QUESTION_ASPECTS, factKeyForQuestion } from "../lib/quizGeneration";
+import { findSemanticDuplicate } from "@/shared/embeddings";
 import type { AIProgress, AIProvider, AISettings, Difficulty, HintResult, Question, QuestionHistoryItem } from "../types";
 
 interface NetworkInformation { saveData?: boolean; effectiveType?: string; }
@@ -278,6 +279,16 @@ export function useAI() {
 
       if (settings.provider === "puter") {
         const generated = await generateOneWithPuter(subject, difficulty, research, exclude, shift, false, steer);
+        // Semantic dedup (best-effort): reject paraphrase-level repeats the
+        // lexical checks cannot see, then retry once with a fresh angle.
+        if (await findSemanticDuplicate(generated.prompt, exclude.slice(-12))) {
+          const retry = await generateOneWithPuter(subject, difficulty, research, exclude, shift + 1, false, { ...steer, answerHint: (shift + 1) % 4 });
+          recordPrompt(retry.prompt);
+          const retryFactKey = factKeyForQuestion(subject, retry.options[retry.answer]);
+          retry.factKey = retryFactKey;
+          recordQuestionFact(subject, retryFactKey);
+          return retry;
+        }
         recordPrompt(generated.prompt);
         const factKey = factKeyForQuestion(subject, generated.options[generated.answer]);
         generated.factKey = factKey;
@@ -285,6 +296,14 @@ export function useAI() {
         return generated;
       }
       const generated = await generateOneWithOpenRouter(apiKey, settings.openRouterModel, subject, difficulty, research, exclude, shift, false, steer);
+      if (await findSemanticDuplicate(generated.prompt, exclude.slice(-12))) {
+        const retry = await generateOneWithOpenRouter(apiKey, settings.openRouterModel, subject, difficulty, research, exclude, shift + 1, false, { ...steer, answerHint: (shift + 1) % 4 });
+        recordPrompt(retry.prompt);
+        const retryFactKey = factKeyForQuestion(subject, retry.options[retry.answer]);
+        retry.factKey = retryFactKey;
+        recordQuestionFact(subject, retryFactKey);
+        return retry;
+      }
       recordPrompt(generated.prompt);
       const factKey = factKeyForQuestion(subject, generated.options[generated.answer]);
       generated.factKey = factKey;

@@ -20,6 +20,31 @@ const BAD_START = new Set([
 
 const UNIT_RE = "(million|billion|trillion|thousand|percent|%|km|kilometres|kilometers|miles|mi|metres|meters|m|feet|ft|square kilometres|square kilometers|square miles|km2|km²|years|species|people|inhabitants|countries|members|episodes|languages|tonnes|tons|kg|kilograms|pounds|lb|°C|°F|mph|km/h|hours|minutes|seconds|days|weeks|months|centuries|seasons|games|matches|goals|points|albums|films|books|volumes|chapters|players|teams|nations|states|provinces|islands|moons|planets|light-years|kilometres per second|km/s)";
 
+/* Wikipedia section headings leak into plain-text extracts ("Properties
+ * Composition Solidified …") and used to be extracted as "entities", producing
+ * nonsense answer choices. An entity containing two or more common heading
+ * words is a heading run, not an answer. */
+const HEADING_WORDS = new Set([
+  "properties", "composition", "formation", "history", "etymology", "geography", "climate",
+  "ecology", "distribution", "biology", "references", "external", "notable", "examples",
+  "types", "structure", "processes", "management", "research", "see", "also", "overview",
+  "description", "characteristics", "occurrence", "significance", "impact", "effects",
+]);
+
+function isHeadingRun(text: string): boolean {
+  const words = text.toLowerCase().split(/\s+/);
+  let hits = 0;
+  for (const w of words) if (HEADING_WORDS.has(w)) hits += 1;
+  return hits >= 2;
+}
+
+/** How many times `answer` occurs as a whole word in `sentence`. blank()
+ *  replaces EVERY occurrence, so an answer occurring more than once would cut
+ *  multiple holes and break the sentence's grammar. */
+function occurrenceCount(sentence: string, answer: string): number {
+  return (sentence.match(new RegExp(`\\b${esc(answer)}\\b`, "gi")) ?? []).length;
+}
+
 export function splitSentences(text: string): string[] {
   let t = text.replace(/\s+/g, " ").trim();
   for (const a of ABBR) t = t.replace(new RegExp(`\\b${a.replace(/\./g, "\\.")}\\.`, "g"), `${a.replace(/\./g, "§")}§`);
@@ -63,7 +88,7 @@ function entitiesIn(sentence: string): Entity[] {
       const text = span.join(" ");
       const sentenceStart = i === 0;
       const noisy = span.length === 1 && (/['’]s$/.test(text) || /ly$/.test(text) || text.length < 4);
-      if (text && !noisy && !(sentenceStart && span.length === 1) && text.length >= 3 && text.length <= 40 && !/^\d/.test(text)) {
+      if (text && !noisy && !(sentenceStart && span.length === 1) && text.length >= 3 && text.length <= 40 && !/^\d/.test(text) && !isHeadingRun(text)) {
         out.push({ text, words: span.length });
       }
       i = Math.max(j, i + 1);
@@ -189,7 +214,7 @@ export function buildExtractiveQuestions(
           const cand = Math.random() < 0.5 ? y - k2 : y + k2;
           if (cand > 0 && cand <= thisYear + 2 && !used.has(String(cand))) opts.add(String(cand));
         }
-        if (opts.size === 3) cands.push({ kind: "year", sentence: sen, answer: years[0], options: [years[0], ...opts], src, weight: easy ? 4 : 3 });
+        if (opts.size === 3 && occurrenceCount(sen, years[0]) === 1) cands.push({ kind: "year", sentence: sen, answer: years[0], options: [years[0], ...opts], src, weight: easy ? 4 : 3 });
       }
       // 3) Quantity with unit
       const num = sen.match(new RegExp(`\\b(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s?${UNIT_RE}\\b`, "i"));
@@ -202,11 +227,15 @@ export function buildExtractiveQuestions(
           if (v !== raw && v !== "0") opts.add(v);
           if (opts.size === 3) break;
         }
-        if (opts.size === 3) cands.push({ kind: "number", sentence: sen, answer: raw, options: [raw, ...opts], src, weight: hard ? 4 : 2 });
+        if (opts.size === 3 && occurrenceCount(sen, raw) === 1) cands.push({ kind: "number", sentence: sen, answer: raw, options: [raw, ...opts], src, weight: hard ? 4 : 2 });
       }
       // 4) Named entity
       const ents = entitiesIn(sen).filter((e) => !e.text.toLowerCase().split(/\s+/).some((w) => srcTitleWords.has(w) || titleTokens.has(w)));
       for (const e of shuffle(ents).slice(0, 2)) {
+        // blank() replaces every occurrence — an answer appearing more than
+        // once would cut multiple holes and leave the sentence ungrammatical
+        // (observed: "Types of crust ______ geologists divide…").
+        if (occurrenceCount(sen, e.text) !== 1) continue;
         const pool = shuffle(
           Array.from(entityPool.entries())
             .filter(([t, w]) => t !== e.text && Math.abs(w - e.words) <= 1 && !sen.toLowerCase().includes(t.toLowerCase()) && !t.toLowerCase().includes(e.text.toLowerCase()) && !e.text.toLowerCase().includes(t.toLowerCase()))
@@ -230,8 +259,26 @@ export function buildExtractiveQuestions(
   const excluded = new Set(excludedFacts);
   let titleCount = 0;
   const queues = perSrc.map((c) => shuffle(c).sort((a, b) => b.weight - a.weight));
-  // Main article (first source) is the user's actual subject → it gets two picks per round.
-  const order = queues.length > 1 ? [queues[0], ...queues.slice(1), queues[0]] : queues;
+  // Cross-call rotation: the session asks for ONE question per call, and each
+  // call rebuilds these queues from scratch. Always starting at queues[0]
+  // drained one article before touching the others (observed: six consecutive
+  // questions from a single off-topic article). Start from the source that has
+  // contributed the fewest already-excluded facts so far, so successive calls
+  // spread across the whole corpus.
+  const usedPerSource = new Map<string, number>();
+  for (const key of excludedFacts) {
+    const title = key.split("|")[0];
+    usedPerSource.set(title, (usedPerSource.get(title) ?? 0) + 1);
+  }
+  let startIdx = 0;
+  let minUsed = Infinity;
+  queues.forEach((_, i) => {
+    const used = usedPerSource.get(sources[i].title) ?? 0;
+    if (used < minUsed) { minUsed = used; startIdx = i; }
+  });
+  const rotated = [...queues.slice(startIdx), ...queues.slice(0, startIdx)];
+  // The starting source gets two picks per round to keep its article prominent.
+  const order = rotated.length > 1 ? [rotated[0], ...rotated.slice(1), rotated[0]] : rotated;
   let progress = true;
   while (out.length < count && progress) {
     progress = false;

@@ -5,6 +5,7 @@ import Strike from "./modules/strike/App";
 import Forge from "./modules/forge/App";
 import AppInfo from "./modules/info/App";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { registerModelCacheCleanup } from "@/shared/modelCache";
 
 type ModuleId = "sage" | "forge" | "info";
 
@@ -42,6 +43,12 @@ export default function App() {
       handle?.remove();
     };
   }, []);
+
+  // On-device model weights are session-scoped: they are deleted when the
+  // app is really closed (pagehide, non-bfcache) so the browser cache never
+  // accumulates gigabytes of stale model files. In-app navigation between
+  // modules keeps the resident engine and its cache untouched.
+  useEffect(() => registerModelCacheCleanup(), []);
 
   return (
     <ErrorBoundary key={moduleId ?? "home"} onReset={() => setModuleId(null)}>
