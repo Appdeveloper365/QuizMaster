@@ -26,6 +26,8 @@
  * re-rank is best-effort: when embeddings are unavailable the domain ranking
  * stands unchanged.
  */
+import { noteTiming, nowMs } from "./genTiming";
+
 export interface InternetSource {
   title: string;
   url: string;
@@ -98,11 +100,31 @@ interface SourceBundle {
 
 const EMPTY_BUNDLE: SourceBundle = { sources: [], passages: [], relatedTerms: [] };
 
-const researchCache = new Map<string, InternetResearch>();
+interface CacheEntry {
+  research: InternetResearch;
+  /** Wall-clock time the entry was stored (ms since epoch). */
+  at: number;
+}
+
+const researchCache = new Map<string, CacheEntry>();
 const RESEARCH_CACHE_LIMIT = 40;
 
+/** Cache entries older than this are treated as misses so a long session
+ *  eventually picks up fresher sources instead of reusing hour-old research.
+ *  Still generous enough that every question in a normal run is a hit. */
+const RESEARCH_CACHE_TTL_MS = 30 * 60 * 1000;
+
+/** Single-flight map: concurrent fetches for the same subject share ONE
+ *  network sweep instead of each running the full adapter fan-out. Without
+ *  this, seeding the relay pipeline while another caller (e.g. a repeat
+ *  request or a second tab action) researches the same subject doubles the
+ *  Wikipedia/DuckDuckGo traffic and the latency of both. */
+const researchInFlight = new Map<string, Promise<InternetResearch>>();
+
 /** Drop all in-memory research results (used by the app-level "Delete Cache"
- *  action; the next question simply re-researches the subject). */
+ *  action; the next question simply re-researches the subject). In-flight
+ *  sweeps are intentionally left alone — they settle into the fresh cache
+ *  and their results are still valid for the current question. */
 export function clearResearchCache(): void {
   researchCache.clear();
 }
@@ -659,8 +681,21 @@ export async function fetchInternetResearch(subject: string): Promise<InternetRe
   const trimmed = subject.trim();
   const cacheKey = trimmed.toLocaleLowerCase();
   const cached = researchCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached && Date.now() - cached.at < RESEARCH_CACHE_TTL_MS) return cached.research;
+  if (cached) researchCache.delete(cacheKey); // expired — re-research instead of serving stale sources
 
+  const existing = researchInFlight.get(cacheKey);
+  if (existing) return existing;
+
+  const flight = runResearch(trimmed, cacheKey).finally(() => {
+    researchInFlight.delete(cacheKey);
+  });
+  researchInFlight.set(cacheKey, flight);
+  return flight;
+}
+
+async function runResearch(trimmed: string, cacheKey: string): Promise<InternetResearch> {
+  const researchStarted = nowMs();
   const [wikiRes, countriesRes, dictionaryRes, wiktionaryRes] = await Promise.allSettled([
     fetchWikipediaBundle(trimmed),
     fetchCountriesBundle(trimmed),
@@ -760,6 +795,8 @@ export async function fetchInternetResearch(subject: string): Promise<InternetRe
     /* semantic re-rank is best-effort — domain ranking stands */
   }
 
+  noteTiming("research.fetch", nowMs() - researchStarted);
+
   // Cache only *substantial* encyclopedia results. A one-passage result (the
   // direct-title fallback after search/429 failures) is degraded: caching it
   // pinned the entire session to a single paragraph, so 20 questions kept
@@ -773,7 +810,7 @@ export async function fetchInternetResearch(subject: string): Promise<InternetRe
         break;
       }
     }
-    researchCache.set(cacheKey, research);
+    researchCache.set(cacheKey, { research, at: Date.now() });
   }
   return research;
 }
