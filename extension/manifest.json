@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "QuizMaster — AI Quiz Arena",
+  "version": "1.0.0",
+  "description": "QuizMaster is an AI quiz arena — tactical campaigns and on-device AI quizzes. Play in a side panel or popup, anywhere in your browser.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Open AI Trivia",
+    "default_popup": "popup.html"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "sidePanel",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://appdeveloper365.github.io/*"
+  ]
+}

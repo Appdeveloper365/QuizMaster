@@ -1,0 +1,140 @@
+/* Shared dark theme for AI Trivia extension surfaces. */
+:root {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-2: #273449;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-strong: #0ea5e9;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ---------- Popup ---------- */
+body.popup { width: 280px; }
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.9rem 1rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+}
+
+header h1 { font-size: 1rem; }
+
+main { padding: 1rem; display: grid; gap: 0.6rem; }
+
+.btn {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 10px;
+  padding: 0.6rem 1rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.btn:hover { background: var(--surface-2); }
+
+.btn--primary {
+  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+  color: #04121f;
+  border: none;
+}
+.btn--primary:hover { filter: brightness(1.08); }
+
+.btn--small { padding: 0.4rem 0.9rem; font-size: 0.8rem; justify-self: start; }
+
+details {
+  margin-top: 0.4rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.15);
+  padding-top: 0.8rem;
+}
+
+summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin-bottom: 0.6rem;
+}
+
+label { display: block; font-size: 0.75rem; color: var(--muted); margin-bottom: 0.25rem; }
+
+input[type="url"] {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 8px;
+  color: var(--text);
+  padding: 0.45rem 0.6rem;
+  font-size: 0.8rem;
+  margin-bottom: 0.6rem;
+}
+input[type="url"]:focus { outline: 1.5px solid var(--accent); }
+
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.75rem;
+  color: var(--text);
+  margin-bottom: 0.6rem;
+}
+
+.save-status { font-size: 0.75rem; color: var(--accent); margin-left: 0.5rem; }
+
+/* ---------- Side panel ---------- */
+html, body { height: 100%; }
+
+.panel-loading,
+.panel-error {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+  text-align: center;
+  padding: 1.5rem;
+}
+
+.panel-loading p { color: var(--muted); font-size: 0.85rem; }
+
+.spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--surface-2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.panel-error h1 { font-size: 1.2rem; }
+.panel-error p { color: var(--muted); font-size: 0.85rem; max-width: 24rem; }
+.panel-error button {
+  background: var(--accent);
+  color: #04121f;
+  border: none;
+  border-radius: 8px;
+  font-weight: 700;
+  padding: 0.5rem 1.2rem;
+  cursor: pointer;
+}
+
+iframe#app-frame {
+  border: none;
+  width: 100%;
+  height: 100%;
+  display: block;
+}

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>QuizMaster</title>
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <!-- Loading state while we resolve the app URL -->
+  <div id="loading" class="panel-loading">
+    <div class="spinner"></div>
+    <p>Loading QuizMaster…</p>
+  </div>
+
+  <!-- Error state (e.g. no app URL configured yet) -->
+  <div id="error" class="panel-error" hidden>
+    <h1>🧠 QuizMaster</h1>
+    <p id="error-msg"></p>
+    <button id="open-settings" type="button">Open settings</button>
+  </div>
+
+  <!-- The actual app, loaded from your hosted URL -->
+  <iframe id="app-frame" title="AI Trivia" hidden allow="fullscreen"></iframe>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AI Trivia</title>
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body class="popup">
+  <header>
+    <img src="icons/icon-48.png" alt="" width="28" height="28" />
+    <h1>QuizMaster</h1>
+  </header>
+
+  <main>
+    <button id="play-btn" class="btn btn--primary" type="button">▶ Play in side panel</button>
+    <button id="tab-btn" class="btn" type="button">Open in new tab</button>
+
+    <details id="settings">
+      <summary>Settings</summary>
+      <label for="url-input">App URL</label>
+      <input id="url-input" type="url" placeholder="https://your-domain.com/" spellcheck="false" />
+      <label class="checkbox">
+        <input id="panel-mode" type="checkbox" checked />
+        Open side panel when clicking the toolbar icon
+      </label>
+      <button id="save-btn" class="btn btn--small" type="button">Save</button>
+      <span id="save-status" class="save-status" role="status"></span>
+    </details>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>
