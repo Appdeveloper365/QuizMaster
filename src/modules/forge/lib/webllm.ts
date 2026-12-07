@@ -23,6 +23,25 @@ function modelErrorMessage(error: unknown): string {
   return message || "WebLLM could not load this model.";
 }
 
+/* ── Safari / iOS detection ──
+   Safari 26+ (macOS 26 / iOS 26) ships WebGPU, so the same WebLLM engine
+   runs there — no separate build needed. Two caveats drive the gating:
+   · `navigator.gpu` can exist even when WebGPU is unusable (older OS,
+     GPU process disabled), so support is confirmed with a real adapter probe.
+   · iOS/iPadOS Safari enforces a hard per-tab memory ceiling and silently
+     kills tabs that exceed it — only small models are safe there. */
+const IOS_SAFE_MODEL_MB = 1000; // 0.8B + 1.7B builds only
+
+function detectSafari(): { safari: boolean; ios: boolean } {
+  if (typeof navigator === "undefined") return { safari: false, ios: false };
+  const ua = navigator.userAgent;
+  const ios =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (/Macintosh/.test(ua) && typeof navigator.maxTouchPoints === "number" && navigator.maxTouchPoints > 1);
+  const safari = /Safari/.test(ua) && !/Chrome|CriOS|FxiOS|Edg|OPiOS|Silk/i.test(ua);
+  return { safari, ios };
+}
+
 export const MODELS: ModelSpec[] = [
   {
     id: "Qwen3.5-0.8B-q4f16_1-MLC",
@@ -99,6 +118,10 @@ class WebLLMManager {
   private inflight = new Map<string, Promise<void>>();
   private progressTarget: string | null = null;
   webgpu = false;
+  isSafari = false;
+  isIOS = false;
+  webgpuProbed = false;
+  private probe: Promise<void> | null = null;
   saveData = false;
   slowNetwork = false;
   deviceMemoryGB: number | null = null;
@@ -117,6 +140,9 @@ class WebLLMManager {
     }
     try {
       this.webgpu = typeof navigator !== "undefined" && !!(navigator as any).gpu;
+      const det = detectSafari();
+      this.isSafari = det.safari;
+      this.isIOS = det.ios;
       const conn: any = (navigator as any).connection ?? {};
       this.saveData = !!conn.saveData;
       this.slowNetwork = conn.effectiveType === "2g" || conn.effectiveType === "3g";
@@ -124,7 +150,45 @@ class WebLLMManager {
     } catch {
       /* noop */
     }
+    // `navigator.gpu` alone is not proof WebGPU works (Safari exposes the API
+    // even when WebGPU is unavailable/disabled) — confirm with a real adapter.
+    this.probe = this.probeWebGPU();
     this.restore();
+  }
+
+  /** Confirm WebGPU with a real adapter request before any model work. */
+  private async probeWebGPU(): Promise<void> {
+    try {
+      const gpu = (navigator as any).gpu;
+      if (!gpu || typeof gpu.requestAdapter !== "function") {
+        this.webgpu = false;
+      } else {
+        this.webgpu = !!(await gpu.requestAdapter());
+      }
+    } catch {
+      this.webgpu = false;
+    }
+    this.webgpuProbed = true;
+    this.emit();
+  }
+
+  /** True when the current device/browser cannot safely load this model. */
+  private isUnsafeOnDevice(spec: ModelSpec): boolean {
+    // iOS/iPadOS Safari silently kills tabs that exceed its per-tab memory
+    // ceiling — only the small builds are safe there.
+    return this.isIOS && this.isSafari && spec.sizeMB > IOS_SAFE_MODEL_MB;
+  }
+
+  /** Public wrapper for UI hints — true when this model is unsafe here. */
+  isUnsafe(spec: ModelSpec): boolean {
+    return this.isUnsafeOnDevice(spec);
+  }
+
+  /** User-facing reason WebGPU models are unavailable on this browser. */
+  private unsupportedDetail(): string {
+    return this.isSafari
+      ? "WebGPU not available — Safari 26+ on Apple Silicon or a recent iOS device is required. Cloud AI will be used."
+      : "WebGPU not available — cloud AI will be used";
   }
 
   /* ── persistence (status only — weights live in WebLLM cache) ── */
@@ -268,15 +332,27 @@ class WebLLMManager {
   async startBackgroundPrecache(opts: { wifiOnly?: boolean; includeSecondary?: boolean } = {}) {
     if (this.booted) return;
     this.booted = true;
+    await this.probe; // confirm real WebGPU support before deciding
 
     if (!this.webgpu) {
       for (const m of MODELS) {
-        this.set(m.id, { status: "unsupported", detail: "WebGPU not available — cloud AI will be used" });
+        this.set(m.id, { status: "unsupported", detail: this.unsupportedDetail() });
       }
       return;
     }
+    // iOS/iPadOS Safari: oversized models would risk a silent tab kill, so
+    // they are marked unavailable instead of queued.
+    for (const m of MODELS) {
+      if (this.isUnsafeOnDevice(m) && this.states.get(m.id)?.status !== "ready") {
+        this.set(m.id, {
+          status: "unsupported",
+          detail: "Too large for iPhone/iPad Safari — iOS may close the tab. Use a smaller model or cloud AI.",
+        });
+      }
+    }
     if (this.saveData || this.slowNetwork) {
       for (const id of PRIMARY_IDS) {
+        if (this.states.get(id)?.status === "unsupported") continue;
         this.set(id, { status: "paused", detail: this.saveData ? "Paused — Data Saver is on" : "Paused — slow connection" });
       }
       return;
@@ -284,6 +360,7 @@ class WebLLMManager {
     const conn: any = (navigator as any).connection ?? {};
     if (opts.wifiOnly && conn.type && conn.type !== "wifi") {
       for (const id of PRIMARY_IDS) {
+        if (this.states.get(id)?.status === "unsupported") continue;
         this.set(id, { status: "paused", detail: "Paused — Wi-Fi only mode" });
       }
       return;
@@ -291,20 +368,28 @@ class WebLLMManager {
 
     // Check what's already cached first (instant on repeat visits).
     for (const id of PRIMARY_IDS) {
+      if (this.states.get(id)?.status === "unsupported") continue;
       this.set(id, { status: "checking", detail: "Checking browser cache…" });
       await this.checkCache(id);
     }
 
-    const toFetch = PRIMARY_IDS.filter((id) => this.states.get(id)?.status !== "queued");
+    const toFetch = PRIMARY_IDS.filter((id) => {
+      const s = this.states.get(id)?.status;
+      return s !== "queued" && s !== "unsupported";
+    });
     this.queue = [...toFetch];
     if (opts.includeSecondary) {
-      this.queue.push(...MODELS.filter((m) => m.tier === "secondary").map((m) => m.id));
+      this.queue.push(
+        ...MODELS.filter((m) => m.tier === "secondary" && !this.isUnsafeOnDevice(m)).map((m) => m.id)
+      );
     }
     // Strong 7B model: auto-precache on powerful devices, on-demand elsewhere.
     const strongIds = MODELS.filter((m) => m.tier === "strong").map((m) => m.id);
     if (this.isCapableDevice()) {
       for (const id of strongIds) {
-        if (this.states.get(id)?.status !== "queued" && !this.queue.includes(id)) this.queue.push(id);
+        const spec = MODELS.find((m) => m.id === id)!;
+        if (this.isUnsafeOnDevice(spec)) continue;
+        if (this.states.get(id)?.status !== "queued" && this.states.get(id)?.status !== "unsupported" && !this.queue.includes(id)) this.queue.push(id);
       }
     } else {
       for (const id of strongIds) {
@@ -351,7 +436,10 @@ class WebLLMManager {
     const st = this.states.get(id);
     if (!st) return;
     if (st.status === "ready") return;
-    if (!this.webgpu) throw new Error("WebGPU is not available on this device/browser.");
+    if (!this.webgpu) throw new Error(this.unsupportedDetail());
+    if (this.isUnsafeOnDevice(st.spec)) {
+      throw new Error("This model is too large for iPhone/iPad Safari — iOS may close the tab. Choose a smaller model or use cloud AI.");
+    }
 
     const lib = await this.loadLib();
     const CreateMLCEngine = lib.CreateMLCEngine ?? lib.default?.CreateMLCEngine;
@@ -449,6 +537,7 @@ class WebLLMManager {
     const ids = id ? [id] : MODELS.map((m) => m.id);
     for (const mid of ids) {
       const st = this.states.get(mid);
+      if (!st || this.isUnsafeOnDevice(st.spec)) continue;
       if (st && (st.status === "paused" || st.status === "error" || st.status === "idle" || (st.spec.tier === "strong" && st.status === "queued"))) {
         this.set(mid, { status: "queued", detail: "Queued for background download" });
         if (!this.queue.includes(mid)) this.queue.push(mid);
@@ -489,7 +578,7 @@ class WebLLMManager {
       const unsub = this.subscribe(check);
       const onAbort = () => finish(() => reject(new Error("Cancelled.")));
       opts.signal?.addEventListener("abort", onAbort);
-      if (!this.webgpu) return finish(() => reject(new Error("WebGPU is not available on this device.")));
+      if (!this.webgpu) return finish(() => reject(new Error(this.unsupportedDetail())));
       if (!this.isPrecaching && !this.inflight.size) this.resume();
       check();
     });

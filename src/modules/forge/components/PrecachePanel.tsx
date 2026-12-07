@@ -14,7 +14,7 @@ function statusChip(s: ModelState) {
     loading: { label: "Loading on GPU", cls: "bg-amber-400/15 text-amber-300" },
     ready: { label: "Helper ready", cls: "bg-emerald-400/15 text-emerald-300" },
     error: { label: "Failed", cls: "bg-rose-400/15 text-rose-300" },
-    unsupported: { label: "WebGPU needed", cls: "bg-white/10 text-white/50" },
+    unsupported: { label: "Not available", cls: "bg-white/10 text-white/50" },
     paused: { label: "Paused", cls: "bg-white/10 text-white/60" },
   };
   const m = map[s.status] ?? map.idle;
@@ -107,9 +107,14 @@ export default function PrecachePanel({ compact = false, onChanged }: { compact?
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px] text-white/45">
-        <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold", webllm.webgpu ? "bg-emerald-400/10 text-emerald-300" : "bg-rose-400/10 text-rose-300")}>
-          <Cpu className="h-3.5 w-3.5" /> WebGPU {webllm.webgpu ? "supported" : "not supported"}
+        <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold", !webllm.webgpuProbed ? "bg-white/5 text-white/60" : webllm.webgpu ? "bg-emerald-400/10 text-emerald-300" : "bg-rose-400/10 text-rose-300")}>
+          <Cpu className="h-3.5 w-3.5" /> {!webllm.webgpuProbed ? "Checking WebGPU…" : webllm.webgpu ? "WebGPU ready" : "WebGPU not supported"}
         </span>
+        {webllm.isSafari && (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 font-semibold" title={webllm.isIOS ? "iPhone/iPad Safari — only small models are safe (iOS memory limits)" : "macOS Safari — WebLLM works on Safari 26+"}>
+            <Zap className="h-3.5 w-3.5" /> Safari{webllm.isIOS ? " · small models only" : ""}
+          </span>
+        )}
         <span className="inline-flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 font-semibold">
           <Wifi className="h-3.5 w-3.5" /> {webllm.saveData ? "Data Saver on" : webllm.slowNetwork ? "Slow network" : "Fast network"}
         </span>

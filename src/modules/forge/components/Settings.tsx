@@ -143,6 +143,7 @@ export default function Settings(p: Props) {
                       <span className="flex items-center gap-2 text-sm font-bold text-white">
                         {m.label}
                         {m.tier === "strong" && <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">STRONG</span>}
+                        {webllm.isUnsafe(m) && <span className="rounded-full bg-rose-400/15 px-2 py-0.5 text-[10px] font-bold text-rose-300">TOO BIG FOR IOS SAFARI</span>}
                       </span>
                       <span className="block truncate text-[11px] text-white/45">{m.blurb} · {m.sizeMB} MB</span>
                     </span>
