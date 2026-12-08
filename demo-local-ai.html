@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Trivia Question Generator - Local AI Models</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; background: #1a1a2e; color: #e0e0e0; min-height: 100vh; }
+    .container { max-width: 800px; margin: 0 auto; }
+    h1 { color: #4a9eff; text-align: center; margin-bottom: 30px; }
+    
+    /* Model Selector Styles */
+    .model-selector {
+      background: #2a2a4e;
+      padding: 20px;
+      border-radius: 12px;
+      margin-bottom: 30px;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+    }
+    .model-selector-header {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+      padding: 15px;
+      background: #3a3a5e;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.3s;
+    }
+    .model-selector-header:hover { background: #4a4a7e; }
+    .selected-info { flex: 1; }
+    .selected-label { font-size: 1.2rem; font-weight: 600; color: #e0e0e0; }
+    .selected-blurb { font-size: 0.9rem; color: #888; margin-top: 5px; }
+    .selected-size { background: #4caf50; padding: 4px 10px; border-radius: 4px; font-size: 0.8rem; font-weight: 600; }
+    .expand-icon { font-size: 1.5rem; color: #666; transition: transform 0.3s; }
+    .expanded .expand-icon { transform: rotate(180deg); }
+    
+    .model-list {
+      max-height: 400px;
+      overflow-y: auto;
+      background: #2a2a4e;
+      border-radius: 8px;
+      margin-top: 15px;
+      padding: 10px;
+      border: 1px solid #444;
+    }
+    .model-item {
+      padding: 15px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.2s;
+      margin-bottom: 5px;
+    }
+    .model-item:hover { background: #3a3a5e; }
+    .model-item.selected { background: #4a4a7e; }
+    .model-info { display: flex; justify-content: space-between; align-items: flex-start; }
+    .model-name { font-weight: 600; color: #e0e0e0; }
+    .model-family { font-size: 0.85rem; color: #888; }
+    .model-blurb { font-size: 0.9rem; color: #aaa; margin-top: 8px; }
+    .model-size { background: #555; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; }
+    
+    /* Question Generator Styles */
+    .question-generator {
+      background: #2a2a4e;
+      padding: 25px;
+      border-radius: 12px;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+    }
+    .input-group { margin-bottom: 20px; }
+    .input-group label { display: block; margin-bottom: 8px; font-weight: 600; color: #e0e0e0; }
+    .input-group input, .input-group select {
+      width: 100%; padding: 12px; background: #1a1a2e; border: 1px solid #444; border-radius: 6px; color: #e0e0e0; font-size: 1rem;
+    }
+    .input-group input:focus, .input-group select:focus { outline: none; border-color: #4a9eff; }
+    
+    .btn {
+      background: #4a9eff; color: white; padding: 15px 30px; border: none; border-radius: 8px; cursor: pointer;
+      font-size: 1rem; font-weight: 600; width: 100%; transition: background 0.3s;
+    }
+    .btn:hover { background: #3a8eff; }
+    .btn:disabled { background: #555; cursor: not-allowed; }
+    
+    /* Results Styles */
+    .results-container { margin-top: 30px; }
+    .results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    .download-buttons { display: flex; gap: 10px; }
+    .download-btn { padding: 10px 20px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .btn-json { background: #f1c40f; color: #333; }
+    .btn-csv { background: #27ae60; color: white; }
+    .btn-html { background: #e74c3c; color: white; }
+    .download-btn:hover { opacity: 0.9; }
+    
+    .question-card {
+      background: #3a3a5e; padding: 20px; border-radius: 8px; margin-bottom: 20px;
+      border-left: 4px solid #4a9eff;
+    }
+    .question-category { font-size: 0.8rem; color: #888; text-transform: uppercase; letter-spacing: 1px; }
+    .question-difficulty { display: inline-block; padding: 4px 10px; border-radius: 4px; font-size: 0.8rem; font-weight: 600; margin-left: 10px; }
+    .difficulty-easy { background: #27ae60; color: white; }
+    .difficulty-medium { background: #f39c12; color: white; }
+    .difficulty-hard { background: #c0392b; color: white; }
+    .question-text { font-size: 1.2rem; margin: 15px 0; line-height: 1.6; }
+    .options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .option { padding: 10px; background: #2a2a4e; border-radius: 6px; }
+    .option.correct { background: #27ae60; color: white; }
+    .option.selected { border: 2px solid #4a9eff; }
+    .answer { margin-top: 15px; padding: 10px; background: #2a2a4e; border-radius: 6px; }
+    .answer strong { color: #4caf50; }
+    .explanation { margin-top: 15px; padding: 10px; background: #2a2a4e; border-radius: 6px; color: #aaa; font-style: italic; }
+    .model-used { font-size: 0.8rem; color: #666; margin-top: 10px; }
+    
+    .empty-state { text-align: center; padding: 40px; color: #888; }
+    .empty-state h3 { margin-bottom: 10px; }
+    
+    /* Loading Spinner */
+    .loader {
+      border: 4px solid #3a3a5e; border-top: 4px solid #4a9eff; border-radius: 50%;
+      width: 40px; height: 40px; animation: spin 1s linear infinite; margin: 20px auto;
+    }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Trivia Question Generator</h1>
+    
+    <!-- Model Selector -->
+    <div class="model-selector">
+      <div class="model-selector-header" onclick="toggleModelDropdown()">
+        <div class="selected-info">
+          <div class="selected-label" id="selectedModelLabel">Select a model</div>
+          <div class="selected-blurb" id="selectedModelBlurb">Choose a local AI model (Gemma, Llama, Qwen)</div>
+          <div class="selected-size" id="selectedModelSize">-- MB</div>
+        </div>
+        <div class="expand-icon">▼</div>
+      </div>
+      <div class="model-list" id="modelList">
+        <!-- Models will be populated here -->
+      </div>
+    </div>
+
+    <!-- Question Generator -->
+    <div class="question-generator">
+      <div class="input-group">
+        <label for="topic">Topic</label>
+        <input type="text" id="topic" placeholder="e.g., Science, History, Technology, etc.">
+      </div>
+      
+      <div class="input-group">
+        <label for="difficulty">Difficulty</label>
+        <select id="difficulty">
+          <option value="easy">Easy</option>
+          <option value="medium" selected>Medium</option>
+          <option value="hard">Hard</option>
+        </select>
+      </div>
+      
+      <div class="input-group">
+        <label for="count">Number of Questions</label>
+        <select id="count">
+          <option value="1">1 question</option>
+          <option value="3" selected>3 questions</option>
+          <option value="5">5 questions</option>
+          <option value="10">10 questions</option>
+        </select>
+      </div>
+      
+      <button class="btn" id="generateBtn" onclick="generateQuestions()">
+        Generate Questions
+      </button>
+      
+      <div id="loader" class="loader" style="display: none;"></div>
+    </div>
+
+    <!-- Results -->
+    <div class="results-container" id="resultsContainer" style="display: none;">
+      <div class="results-header">
+        <h2 id="resultsTitle">Generated Questions</h2>
+        <div class="download-buttons">
+          <button class="download-btn btn-json" onclick="downloadJSON()">Download JSON</button>
+          <button class="download-btn btn-csv" onclick="downloadCSV()">Download CSV</button>
+          <button class="download-btn btn-html" onclick="downloadHTML()">Download HTML</button>
+        </div>
+      </div>
+      <div id="questionsList"></div>
+    </div>
+  </div>
+
+  <script>
+    // Model data
+    const models = [
+      { id: "gemma-2b-it-q4f16_1-MLC", label: "Gemma 2B · IT", family: "Gemma", sizeMB: 1400, blurb: "Lightweight Google model - fast generation, good for simple questions" },
+      { id: "gemma-2-2b-it-q4f16_1-MLC", label: "Gemma 2 2B · IT", family: "Gemma 2", sizeMB: 1900, blurb: "Improved Gemma 2 with better reasoning" },
+      { id: "gemma-2-9b-it-q4f16_1-MLC", label: "Gemma 2 9B · IT", family: "Gemma 2", sizeMB: 6300, blurb: "Stronger Gemma 2 model - better for complex trivia" },
+      { id: "gemma3-1b-it-q4f16_1-MLC", label: "Gemma 3 1B · IT", family: "Gemma 3", sizeMB: 711, blurb: "Newest Gemma - ultra-lightweight, instant load" },
+      { id: "Llama-3.2-1B-Instruct-q4f16_1-MLC", label: "Llama 3.2 1B · Instruct", family: "Llama 3.2", sizeMB: 879, blurb: "Lightweight Meta model - very fast, good for basics" },
+      { id: "Llama-3.2-3B-Instruct-q4f16_1-MLC", label: "Llama 3.2 3B · Instruct", family: "Llama 3.2", sizeMB: 2200, blurb: "Balanced performance - great for trivia generation" },
+      { id: "Llama-3.1-8B-Instruct-q4f16_1-MLC", label: "Llama 3.1 8B · Instruct", family: "Llama 3.1", sizeMB: 4900, blurb: "Powerful model - excellent for complex questions" },
+      { id: "Llama-2-7b-chat-hf-q4f16_1-MLC", label: "Llama 2 7B · Chat", family: "Llama 2", sizeMB: 4500, blurb: "Proven reliable model - good trivia generation" },
+      { id: "Qwen3-0.6B-q4f16_1-MLC", label: "Qwen 3 · 0.6B", family: "Qwen 3", sizeMB: 1400, blurb: "Ultra-lightweight - instant answers" },
+      { id: "Qwen3-1.7B-q4f16_1-MLC", label: "Qwen 3 · 1.7B", family: "Qwen 3", sizeMB: 2000, blurb: "Fast + smart - great for trivia" },
+      { id: "Qwen3-4B-q4f16_1-MLC", label: "Qwen 3 · 4B", family: "Qwen 3", sizeMB: 3400, blurb: "Strong reasoning - excellent for hard questions" },
+      { id: "Qwen3.5-0.8B-q4f16_1-MLC", label: "Qwen 3.5 · 0.8B", family: "Qwen 3.5", sizeMB: 1600, blurb: "Latest Qwen - fast generation" },
+      { id: "Qwen3.5-4B-q4f16_1-MLC", label: "Qwen 3.5 · 4B", family: "Qwen 3.5", sizeMB: 3800, blurb: "Default model - deep quiz generation" },
+      { id: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC", label: "Qwen 2.5 · 0.5B", family: "Qwen 2.5", sizeMB: 945, blurb: "Tiny but powerful - instant load" },
+      { id: "Phi-3-mini-4k-instruct-q4f16_1-MLC", label: "Phi 3 · Mini", family: "Phi", sizeMB: 3600, blurb: "Microsoft's compact model - good reasoning" },
+    ];
+
+    let selectedModel = "Qwen3.5-4B-q4f16_1-MLC";
+
+    // Populate model dropdown
+    function populateModels() {
+      const modelList = document.getElementById("modelList");
+      modelList.innerHTML = models.map(model => `
+        <div class="model-item ${model.id === selectedModel ? "selected" : ""}" onclick="selectModel('${model.id}')">
+          <div class="model-info">
+            <div>
+              <div class="model-name">${model.label}</div>
+              <div class="model-family">${model.family}</div>
+            </div>
+            <div class="model-size">${model.sizeMB} MB</div>
+          </div>
+          <div class="model-blurb">${model.blurb}</div>
+        </div>
+      `).join("");
+    }
+
+    // Select model
+    function selectModel(modelId) {
+      selectedModel = modelId;
+      const model = models.find(m => m.id === modelId);
+      document.getElementById("selectedModelLabel").textContent = model.label;
+      document.getElementById("selectedModelBlurb").textContent = model.blurb;
+      document.getElementById("selectedModelSize").textContent = model.sizeMB + " MB";
+      populateModels();
+    }
+
+    // Toggle model dropdown
+    function toggleModelDropdown() {
+      const modelList = document.getElementById("modelList");
+      const header = document.querySelector(".model-selector-header");
+      if (modelList.style.display === "none") {
+        modelList.style.display = "block";
+        header.classList.add("expanded");
+      } else {
+        modelList.style.display = "none";
+        header.classList.remove("expanded");
+      }
+    }
+
+    // Initialize
+    populateModels();
+
+    // Generate questions (mock)
+    function generateQuestions() {
+      const topic = document.getElementById("topic").value || "General Knowledge";
+      const difficulty = document.getElementById("difficulty").value;
+      const count = parseInt(document.getElementById("count").value);
+
+      document.getElementById("generateBtn").disabled = true;
+      document.getElementById("loader").style.display = "block";
+
+      // Simulate AI generation
+      setTimeout(() => {
+        document.getElementById("generateBtn").disabled = false;
+        document.getElementById("loader").style.display = "none";
+
+        const questions = generateMockQuestions(topic, difficulty, count);
+        displayQuestions(questions);
+        document.getElementById("resultsContainer").style.display = "block";
+      }, 2000);
+    }
+
+    // Mock question generation
+    function generateMockQuestions(topic, difficulty, count) {
+      const baseQuestions = [
+        {
+          question: `What is the primary concept related to ${topic}?`,
+          options: ["Option A", "Option B", "Option C", "Option D"],
+          answer: 0,
+          explanation: `This is a sample explanation for the ${topic} question.`,
+          category: topic,
+          difficulty: difficulty
+        },
+        {
+          question: `Which of the following best describes ${topic}?`,
+          options: ["Description A", "Description B", "Description C", "Description D"],
+          answer: 1,
+          explanation: `Explanation for the second ${topic} question.`,
+          category: topic,
+          difficulty: difficulty
+        },
+        {
+          question: `How does ${topic} work in practice?`,
+          options: ["Method A", "Method B", "Method C", "Method D"],
+          answer: 2,
+          explanation: `Detailed explanation for ${topic} implementation.`,
+          category: topic,
+          difficulty: difficulty
+        },
+        {
+          question: `What are the key aspects of ${topic}?`,
+          options: ["Aspect A", "Aspect B", "Aspect C", "Aspect D"],
+          answer: 3,
+          explanation: `Key aspects explanation for ${topic}.`,
+          category: topic,
+          difficulty: difficulty
+        },
+        {
+          question: `Which statement about ${topic} is correct?`,
+          options: ["Statement A", "Statement B", "Statement C", "Statement D"],
+          answer: 0,
+          explanation: `Correct statement explanation for ${topic}.`,
+          category: topic,
+          difficulty: difficulty
+        }
+      ];
+
+      return baseQuestions.slice(0, count).map((q, i) => ({
+        id: `q-${Date.now()}-${i}`,
+        category: q.category,
+        difficulty: q.difficulty,
+        question: q.question,
+        options: q.options,
+        answer: q.answer,
+        explanation: q.explanation,
+        modelUsed: selectedModel,
+        timestamp: Date.now()
+      }));
+    }
+
+    // Display questions
+    function displayQuestions(questions) {
+      const questionsList = document.getElementById("questionsList");
+      document.getElementById("resultsTitle").textContent = `Generated ${questions.length} Questions`;
+      
+      questionsList.innerHTML = questions.map(q => `
+        <div class="question-card">
+          <div class="question-category">${q.category} <span class="question-difficulty difficulty-${q.difficulty}">${q.difficulty}</span></div>
+          <div class="question-text">${q.question}</div>
+          <div class="options">
+            ${q.options.map((opt, i) => `
+              <div class="option ${i === q.answer ? "correct" : ""}">${opt}</div>
+            `).join("")}
+          </div>
+          <div class="answer">Correct Answer: Option ${q.answer + 1}</div>
+          <div class="explanation">${q.explanation}</div>
+          <div class="model-used">Model: ${selectedModel}</div>
+        </div>
+      `).join("");
+    }
+
+    // Download functions
+    function downloadJSON() {
+      const questions = document.querySelectorAll(".question-card");
+      const data = {
+        questions: Array.from(questions).map((card, i) => ({
+          id: `q-${i}`,
+          category: card.querySelector(".question-category").textContent.split(" ")[0],
+          difficulty: card.querySelector(".question-difficulty").textContent,
+          question: card.querySelector(".question-text").textContent,
+          options: Array.from(card.querySelectorAll(".option")).map(o => o.textContent),
+          answer: Array.from(card.querySelectorAll(".option")).findIndex(o => o.classList.contains("correct")),
+          explanation: card.querySelector(".explanation").textContent,
+          modelUsed: selectedModel,
+          timestamp: Date.now()
+        })),
+        total: questions.length,
+        generatedAt: new Date().toISOString()
+      };
+      
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "trivia-questions.json";
+      a.click();
+    }
+
+    function downloadCSV() {
+      const questions = document.querySelectorAll(".question-card");
+      const headers = ["ID,Category,Difficulty,Question,Option1,Option2,Option3,Option4,Answer,Explanation,Model,Timestamp"];
+      const rows = Array.from(questions).map((card, i) => {
+        const q = {
+          category: card.querySelector(".question-category").textContent.split(" ")[0],
+          difficulty: card.querySelector(".question-difficulty").textContent,
+          question: card.querySelector(".question-text").textContent,
+          options: Array.from(card.querySelectorAll(".option")).map(o => o.textContent),
+          answer: Array.from(card.querySelectorAll(".option")).findIndex(o => o.classList.contains("correct")),
+          explanation: card.querySelector(".explanation").textContent,
+          modelUsed: selectedModel,
+          timestamp: Date.now()
+        };
+        return `"q-${i}","${q.category}","${q.difficulty}","${q.question}","${q.options[0]}","${q.options[1]}","${q.options[2]}","${q.options[3]}",${q.answer},"${q.explanation}","${q.modelUsed}",${q.timestamp}`;
+      });
+      
+      const csvContent = [headers[0], ...rows].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "trivia-questions.csv";
+      a.click();
+    }
+
+    function downloadHTML() {
+      const questions = document.querySelectorAll(".question-card");
+      const html = `<!DOCTYPE html>
+<html>
+<head>
+  <title>Trivia Questions</title>
+  <style>
+    body { font-family: sans-serif; padding: 20px; background: #f5f5f5; color: #333; }
+    .question { background: white; padding: 20px; margin: 10px 0; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+    .category { font-size: 0.8rem; color: #666; text-transform: uppercase; }
+    .difficulty { display: inline-block; padding: 4px 10px; border-radius: 4px; font-size: 0.8rem; font-weight: 600; margin-left: 10px; }
+    .difficulty-easy { background: #27ae60; color: white; }
+    .difficulty-medium { background: #f39c12; color: white; }
+    .difficulty-hard { background: #c0392b; color: white; }
+    .question-text { font-size: 1.2rem; margin: 15px 0; }
+    .options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 15px 0; }
+    .option { padding: 10px; background: #f5f5f5; border-radius: 4px; }
+    .option.correct { background: #27ae60; color: white; }
+    .answer { margin-top: 15px; padding: 10px; background: #f5f5f5; border-radius: 4px; }
+    .explanation { margin-top: 15px; padding: 10px; background: #f5f5f5; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Trivia Questions</h1>
+  <p>Generated with Local AI Model: ${selectedModel}</p>
+  <p>Generated: ${new Date().toLocaleString()}</p>
+  ${Array.from(questions).map((card, i) => `
+  <div class="question">
+    <div class="category">${card.querySelector(".question-category").textContent} <span class="difficulty difficulty-${card.querySelector(".question-difficulty").textContent.toLowerCase()}">${card.querySelector(".question-difficulty").textContent}</span></div>
+    <div class="question-text">${card.querySelector(".question-text").textContent}</div>
+    <div class="options">
+      ${Array.from(card.querySelectorAll(".option")).map((o, idx) => `<div class="option ${o.classList.contains("correct") ? "correct" : ""}">${o.textContent}</div>`).join("")}
+    </div>
+    <div class="answer">Correct Answer: ${Array.from(card.querySelectorAll(".option")).findIndex(o => o.classList.contains("correct")) + 1}</div>
+    <div class="explanation">${card.querySelector(".explanation").textContent}</div>
+  </div>
+  `).join("")}
+</body>
+</html>`;
+
+      const blob = new Blob([html], { type: "text/html" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "trivia-questions.html";
+      a.click();
+    }
+  </script>
+</body>
+</html>
