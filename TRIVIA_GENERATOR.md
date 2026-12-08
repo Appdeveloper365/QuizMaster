@@ -153,7 +153,7 @@ To integrate with the existing QuizMaster application:
 
 ### Adding New AI Providers
 
-- Add model configuration to `modelConfig.ts`:
+1. Add model configuration to `modelConfig.ts`:
 ```typescript
 {
   id: "custom-provider-1",
@@ -166,7 +166,7 @@ To integrate with the existing QuizMaster application:
 }
 ```
 
-- Implement provider-specific generation in `TriviaGenerator.ts`:
+2. Implement provider-specific generation in `TriviaGenerator.ts`:
 ```typescript
 private async generateWithCustomProvider(prompt: string, model: AIModel): Promise<string> {
   // Your API call implementation
