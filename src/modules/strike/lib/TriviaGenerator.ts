@@ -263,7 +263,7 @@ Requirements:
     if (!this.webllmEngine) {
       this.webllmEngine = await mod.CreateMLCEngine(webllmModelId, {
         initProgressCallback: (report: { progress: number; text: string }) => {
-          console.info(`[WebLLM] ${(progress * 100).toFixed(0)}% — ${report.text}`);
+          console.info(`[WebLLM] ${(report.progress * 100).toFixed(0)}% — ${report.text}`);
         }
       });
     }
