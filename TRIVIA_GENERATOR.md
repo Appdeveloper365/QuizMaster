@@ -99,11 +99,15 @@ function handleModelSelect(modelId: string) {
 }
 ```
 
-`setModel()` accepts both ids from `modelConfig.ts` (cloud + default WebLLM models) and any on-device MLC build id from `localAIModels.json` (e.g. `"Qwen3.5-4B-q4f16_1-MLC"`).
+`setModel()` accepts both ids from `modelConfig.ts` (cloud + default WebLLM
+models) and any on-device MLC build id from `localAIModels.json`
+(e.g. `"Qwen3.5-4B-q4f16_1-MLC"`).
 
 ### Provider Requirements & Fallback
 
-Each provider has a runtime requirement; when it is missing the generator falls back to a clearly-labelled mock question (recorded in the question's `source` field) instead of crashing:
+Each provider has a runtime requirement; when it is missing the generator
+falls back to a clearly-labelled mock question (recorded in the question's
+`source` field) instead of crashing:
 
 - **WebLLM**: requires `npm install @mlc-ai/web-llm` and a WebGPU-capable browser.
 - **OpenRouter**: requires an API key — `generator.setApiKey("sk-or-...")`.
