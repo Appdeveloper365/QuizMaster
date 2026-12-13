@@ -585,7 +585,7 @@ class WebLLMManager {
   }
 
   /* ── chat ── */
-  async chat(messages: ChatMsg[], onToken?: (t: string) => void, maxTokens = 512, temperature = 0.7): Promise<string> {
+  async chat(messages: ChatMsg[], onToken?: (t: string) => void, maxTokens = 512, temperature = 0.7, stop?: string[]): Promise<string> {
     if (!this.engine || !this.activeId) throw new Error("On-device model is still downloading. Use Puter / OpenRouter for now.");
     const engine = this.engine;
     const stream = await engine.chat.completions.create({
@@ -593,6 +593,7 @@ class WebLLMManager {
       stream: true,
       temperature,
       max_tokens: maxTokens,
+      ...(stop ? { stop } : {}),
     });
     let full = "";
     for await (const chunk of stream) {
@@ -604,7 +605,7 @@ class WebLLMManager {
     }
     if (!full) {
       // Non-stream fallback shape
-      const res = await engine.chat.completions.create({ messages, temperature: 0.7, max_tokens: maxTokens });
+      const res = await engine.chat.completions.create({ messages, temperature: 0.7, max_tokens: maxTokens, ...(stop ? { stop } : {}) });
       full = res?.choices?.[0]?.message?.content ?? "";
       if (full) onToken?.(full);
     }

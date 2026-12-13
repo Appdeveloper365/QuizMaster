@@ -30,7 +30,7 @@ import {
 } from "../lib/questionPipeline";
 import { loadAISettings, loadAskedPrompts, loadOpenRouterKey, loadSubjectFacts, recordPrompt, recordQuestionFact, saveAISettings, saveOpenRouterKey, loadQuestionHistory, saveQuestionHistory } from "../lib/storage";
 import { QUESTION_ASPECTS, factKeyForQuestion } from "../lib/quizGeneration";
-import { findSemanticDuplicate } from "@/shared/embeddings";
+import { findSemanticDuplicateNonBlocking } from "@/shared/embeddings";
 import type { AIProgress, AIProvider, AISettings, Difficulty, HintResult, Question, QuestionHistoryItem } from "../types";
 
 interface NetworkInformation { saveData?: boolean; effectiveType?: string; }
@@ -214,20 +214,26 @@ export function useAI() {
       setGenerationStage("Consulting curated sources (encyclopedia, dictionaries, atlas)…");
       try {
         const requireInternet = true;
-        let research = null;
-        try {
-          research = await fetchInternetResearch(subject);
-          setGenerationStage(`Grounded in ${research.sources.length} sources · writing first question…`);
-        } catch (caught) {
-          if (requireInternet) throw caught;
+        // Research and model loading are independent slow stages: start both
+        // now and await them together, so the model loads while the sources
+        // are being fetched instead of strictly after.
+        const researchPromise = fetchInternetResearch(subject).then((value) => {
+          setGenerationStage(`Grounded in ${value.sources.length} sources · writing first question…`);
+          return value;
+        });
+        const modelPromise = !webLLMReady([settings.webllmModel]) || progress.status !== "ready"
+          ? (setGenerationStage("Loading local WebLLM model…"), preload(settings.webllmModel))
+          : Promise.resolve();
+
+        const [researchResult, modelResult] = await Promise.allSettled([researchPromise, modelPromise]);
+        if (researchResult.status === "rejected" && requireInternet) throw researchResult.reason;
+        if (modelResult.status === "rejected") {
+          throw new Error(getErrorMessage(modelResult.reason, "The local model could not be loaded."));
         }
+        const research = researchResult.status === "fulfilled" ? researchResult.value : null;
 
         if (settings.provider === "webllm") {
           if (!research) throw new Error("WebLLM needs live internet sources to avoid hallucinations. Check your connection.");
-          if (!webLLMReady([settings.webllmModel]) || progress.status !== "ready") {
-            setGenerationStage("Loading local WebLLM model…");
-            await preload(settings.webllmModel);
-          }
 
           const question = await seedRelayPipeline({
             subject,
@@ -281,7 +287,8 @@ export function useAI() {
         const generated = await generateOneWithPuter(subject, difficulty, research, exclude, shift, false, steer);
         // Semantic dedup (best-effort): reject paraphrase-level repeats the
         // lexical checks cannot see, then retry once with a fresh angle.
-        if (await findSemanticDuplicate(generated.prompt, exclude.slice(-12))) {
+        // Non-blocking: never waits for the embedding model to load.
+        if (await findSemanticDuplicateNonBlocking(generated.prompt, exclude.slice(-12))) {
           const retry = await generateOneWithPuter(subject, difficulty, research, exclude, shift + 1, false, { ...steer, answerHint: (shift + 1) % 4 });
           recordPrompt(retry.prompt);
           const retryFactKey = factKeyForQuestion(subject, retry.options[retry.answer]);
@@ -296,7 +303,7 @@ export function useAI() {
         return generated;
       }
       const generated = await generateOneWithOpenRouter(apiKey, settings.openRouterModel, subject, difficulty, research, exclude, shift, false, steer);
-      if (await findSemanticDuplicate(generated.prompt, exclude.slice(-12))) {
+      if (await findSemanticDuplicateNonBlocking(generated.prompt, exclude.slice(-12))) {
         const retry = await generateOneWithOpenRouter(apiKey, settings.openRouterModel, subject, difficulty, research, exclude, shift + 1, false, { ...steer, answerHint: (shift + 1) % 4 });
         recordPrompt(retry.prompt);
         const retryFactKey = factKeyForQuestion(subject, retry.options[retry.answer]);
@@ -336,7 +343,13 @@ export function useAI() {
     setGenerationStage("Re-generating previous question with fresh wording…");
     try {
       const subject = previous.subject;
-      const research = await fetchInternetResearch(subject);
+      // Research and (for WebLLM) model loading are independent slow stages:
+      // start both up front and await them together.
+      const researchPromise = fetchInternetResearch(subject);
+      const needsModelLoad = settings.provider === "webllm" && (!webLLMReady([settings.webllmModel]) || progress.status !== "ready");
+      if (needsModelLoad) setGenerationStage("Loading local WebLLM model…");
+      const modelPromise = needsModelLoad ? preload(settings.webllmModel) : Promise.resolve();
+      const research = await Promise.all([researchPromise, modelPromise]).then(([value]) => value);
       const persisted = loadAskedPrompts();
       const exclude = [...new Set([...excludePrompts, ...persisted, previous.prompt])];
       const avoidFactKeys = [...new Set(loadSubjectFacts(subject))];
@@ -357,10 +370,6 @@ export function useAI() {
 
       let generated: Question;
       if (settings.provider === "webllm") {
-        if (!webLLMReady([settings.webllmModel]) || progress.status !== "ready") {
-          setGenerationStage("Loading local WebLLM model…");
-          await preload(settings.webllmModel);
-        }
         generated = await generateOneWithWebLLM(
           settings.webllmModel,
           subject,

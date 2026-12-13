@@ -136,7 +136,10 @@ const MAX_WIKIPEDIA_PAGES = 12;
 const MAX_SOURCES = 24;
 const MAX_PASSAGES = 24;
 const MAX_RELATED_TERMS = 32;
-const MAX_CONTEXT_CHARS = 4800;
+/** Prompt context budget. The primary passage is ~2300 chars, so 3600 keeps it
+ *  plus one secondary passage: enough grounding to stay accurate, while a
+ *  smaller prefill keeps per-question latency down on-device. */
+const MAX_CONTEXT_CHARS = 3600;
 
 const STOP_SECTIONS = new Set([
   "see also",
@@ -779,17 +782,24 @@ async function runResearch(trimmed: string, cacheKey: string): Promise<InternetR
   // first. The encyclopedia lead always stays first — it is the subject's own
   // article. Falls through unchanged when embeddings are unavailable.
   try {
-    const { rankBySimilarity } = await import("@/shared/embeddings");
-    const pool = passages.slice(0, MAX_PASSAGES);
-    const ranked = await rankBySimilarity(trimmed, pool.map((passage) => `${passage.title}. ${passage.text.slice(0, 600)}`));
-    if (ranked && ranked.length === pool.length) {
-      const lead = pool[0];
-      const ordered = [lead, ...ranked.map((index) => pool[index]).filter((passage) => passage !== lead)];
-      research.passages = ordered;
-      research.context = ordered
-        .map((passage, index) => `[Source ${index + 1}: ${passage.title}]\n${passage.text}`)
-        .join("\n\n")
-        .slice(0, MAX_CONTEXT_CHARS);
+    const { embeddingReady, rankBySimilarity, warmEmbeddings } = await import("@/shared/embeddings");
+    // Never delay research (and with it the first question) on loading the
+    // embedding model: warm it in the background and let the domain ranking
+    // stand for this fetch.
+    if (!embeddingReady()) {
+      warmEmbeddings();
+    } else {
+      const pool = passages.slice(0, MAX_PASSAGES);
+      const ranked = await rankBySimilarity(trimmed, pool.map((passage) => `${passage.title}. ${passage.text.slice(0, 600)}`));
+      if (ranked && ranked.length === pool.length) {
+        const lead = pool[0];
+        const ordered = [lead, ...ranked.map((index) => pool[index]).filter((passage) => passage !== lead)];
+        research.passages = ordered;
+        research.context = ordered
+          .map((passage, index) => `[Source ${index + 1}: ${passage.title}]\n${passage.text}`)
+          .join("\n\n")
+          .slice(0, MAX_CONTEXT_CHARS);
+      }
     }
   } catch {
     /* semantic re-rank is best-effort — domain ranking stands */

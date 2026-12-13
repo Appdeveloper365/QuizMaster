@@ -133,13 +133,15 @@ function titleVariants(title: string): string[] {
 
 type Candidate = { kind: "title" | "year" | "number" | "entity"; sentence: string; answer: string; options: string[]; src: KnowledgeSource; weight: number };
 
-function makeQuestion(c: Candidate, category: string, difficulty: string, topic: string): Question {
+function makeQuestion(c: Candidate, category: string, difficulty: string): Question {
   const opts = shuffle(c.options);
   const cleanTitle = c.src.title.replace(/\s*\([^)]*\)\s*$/, "");
   const about = cleanTitle;
   const head =
     c.kind === "title"
-      ? `In ${topic}, which of these is being described?`
+      // Do not wrap the fallback in the typed topic ("In X, which of these…"):
+      // the topic is a lens, and naming the source title would leak the answer.
+      ? "Which of these is being described?"
       : c.kind === "year"
         ? `Which year completes this fact about ${about}?`
         : c.kind === "number"
@@ -170,7 +172,6 @@ export function buildExtractiveQuestions(
 ): Question[] {
   const sources = k.sources.filter((s) => s.extract);
   if (!sources.length) return [];
-  const topic = category.trim();
   // Sources were chosen as the subject's own sub-topics, so all are on-topic for "described" questions.
   const srcOnTopic = (_t: string) => true;
   const thisYear = new Date().getFullYear();
@@ -295,7 +296,7 @@ export function buildExtractiveQuestions(
           titleUsed.add(c.src.title);
           titleCount++;
         }
-        out.push(makeQuestion(c, category, difficulty, topic));
+        out.push(makeQuestion(c, category, difficulty));
         progress = true;
         break;
       }

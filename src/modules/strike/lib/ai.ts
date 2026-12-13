@@ -342,7 +342,13 @@ async function webLLMQuestionOnce(
       // the strong model stays conservative for accuracy.
       temperature: model === WEBLLM_FAST_MODEL ? 0.35 : 0.2,
       top_p: 0.9,
-      max_tokens: 520,
+      // One 4-option question with a hint and a short explanation fits well
+      // under 280 tokens; the old 520 budget just let the model ramble after
+      // the JSON object was already complete.
+      max_tokens: 280,
+      // The JSON object is complete at its closing brace: stop as soon as the
+      // model finishes it (plus any markdown fence) instead of decoding filler.
+      stop: ["}\n", "```"],
       extra_body: { enable_thinking: false },
     };
 

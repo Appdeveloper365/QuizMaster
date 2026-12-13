@@ -4,6 +4,7 @@ import "./index.css";
 import { advanceSession, applyAnswer, createCustomSession, currentQuestion } from "./game/engine";
 import { useAI } from "./hooks/useAI";
 import { haptic } from "@/shared/haptics";
+import { refreshMemory } from "@/shared/triviaCache";
 import type { AIProvider, Difficulty, GameSession } from "./types";
 
 const PROVIDERS: { id: AIProvider; label: string; icon: typeof Cpu }[] = [
@@ -36,11 +37,20 @@ export default function App({ onBack }: AppProps) {
   const [busy, setBusy] = useState(false);
   const [stageIndex, setStageIndex] = useState(0);
   const [showHistory, setShowHistory] = useState(false);
+  const [memoryNote, setMemoryNote] = useState("");
   const sessionRef = useRef<GameSession | null>(null);
   const inFlightRef = useRef(false);
   sessionRef.current = session;
 
   const valid = subject.trim().length >= 2;
+
+  /** Reset in-memory caches (research, embeddings, buffered questions) without
+   *  touching saved history or the loaded model. */
+  const handleRefreshMemory = useCallback(() => {
+    const report = refreshMemory();
+    setMemoryNote(report.cleared.length ? "Memory refreshed" : "Nothing to refresh");
+    window.setTimeout(() => setMemoryNote(""), 4000);
+  }, []);
 
   useEffect(() => {
     if (!busy) { setStageIndex(0); return; }
@@ -138,6 +148,15 @@ export default function App({ onBack }: AppProps) {
         <header className="mini-header">
           <div className="mini-brand"><Bot size={20} /> SageStrike</div>
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            {memoryNote && <span className="mini-note" role="status">{memoryNote}</span>}
+            <button
+              type="button"
+              className="mini-link"
+              onClick={handleRefreshMemory}
+              title="Clear in-memory caches (research, embeddings, buffered questions). Saved history and the loaded model are kept."
+            >
+              <RotateCcw size={12} /> Refresh memory
+            </button>
             {onBack && <button type="button" className="mini-link" onClick={onBack}><Home size={12} /> Home</button>}
             {session && <div className="mini-score">Score {session.score.toLocaleString()}{session.mode === "custom" ? " · Endless run" : ` · Shields ${"♥".repeat(session.hearts)}`}</div>}
           </div>

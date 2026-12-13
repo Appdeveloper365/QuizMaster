@@ -250,6 +250,11 @@ export function clearKnowledgeCache(): void {
     /* storage can be unavailable in private contexts */
   }
 }
+/** Drop only the IN-MEMORY topic cache; persisted entries stay. Used by the
+ *  per-module "Refresh memory" action — the next fetch re-reads localStorage. */
+export function clearKnowledgeMemory(): void {
+  memCache.clear();
+}
 function fromCache(category: string): Knowledge | null {
   const key = cacheKey(category);
   const ttl = TTL_CUSTOM;

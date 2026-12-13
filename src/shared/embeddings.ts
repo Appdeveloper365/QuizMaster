@@ -145,6 +145,25 @@ export async function findSemanticDuplicate(candidate: string, existing: string[
   return bestText;
 }
 
+/** Kick off the lazy embedding-model load without awaiting it. */
+export function warmEmbeddings(): void {
+  void getEmbeddingEngine();
+}
+
+/**
+ * Best-effort duplicate check that never waits for the embedding model: while
+ * it is not resident yet this returns null immediately and warms it in the
+ * background, so a first question is never delayed by the ~40 MB model load.
+ * Once warm it behaves exactly like findSemanticDuplicate.
+ */
+export function findSemanticDuplicateNonBlocking(candidate: string, existing: string[]): Promise<string | null> {
+  if (!embeddingReady()) {
+    warmEmbeddings();
+    return Promise.resolve(null);
+  }
+  return findSemanticDuplicate(candidate, existing);
+}
+
 /**
  * Rank items by semantic similarity to a query. Returns indices sorted
  * best-first, or null when embeddings are unavailable.

@@ -297,3 +297,43 @@ describe("parseSingleQuestion: questions must stand alone (no passage/source ref
     expect(parsed.options).toEqual(["In the chloroplast", "In the nucleus", "In the cell wall", "In the vacuole"]);
   });
 });
+
+describe("parseSingleQuestion: the topic is a lens, not the answer", () => {
+  it("rejects a bare definition question", () => {
+    const q = baseQuestion("What is photosynthesis?", "Inside the chloroplast's membranes.");
+    expect(() => parseSingleQuestion(q, "Photosynthesis", 2, research, [])).toThrow(QualityCheckError);
+  });
+
+  it("rejects spelling / etymology questions about the topic word", () => {
+    for (const prompt of [
+      "What is the etymology of the word photosynthesis?",
+      "How is photosynthesis pronounced?",
+      "Which is the correct spelling of photosynthesis?",
+    ]) {
+      const q = baseQuestion(prompt, "Inside the chloroplast's membranes.");
+      expect(() => parseSingleQuestion(q, "Photosynthesis", 2, research, [])).toThrow(QualityCheckError);
+    }
+  });
+
+  it("rejects a circular question that names the topic and answers with it", () => {
+    const q = baseQuestion("In Photosynthesis, which of these is being described?", "Photosynthesis");
+    expect(() => parseSingleQuestion(q, "Photosynthesis", 2, research, [])).toThrow(QualityCheckError);
+  });
+
+  it("rejects the generic “In X, which of these is being described?” wrapper", () => {
+    const q = baseQuestion("In Photosynthesis, which of these is being described?", "Chloroplast");
+    expect(() => parseSingleQuestion(q, "Photosynthesis", 2, research, [])).toThrow(QualityCheckError);
+  });
+
+  it("accepts a question whose answer is the topic when the prompt does not name it", () => {
+    const q = baseQuestion("Which process converts light energy into chemical energy?", "Photosynthesis");
+    const parsed = parseSingleQuestion(q, "Photosynthesis", 2, research, []);
+    expect(parsed.prompt).toBe("Which process converts light energy into chemical energy?");
+  });
+
+  it("still accepts questions about the ideas behind the topic", () => {
+    const q = baseQuestion("Why is chlorophyll essential for photosynthesis?", "It captures light energy for the reaction.");
+    const parsed = parseSingleQuestion(q, "Photosynthesis", 2, research, []);
+    expect(parsed.prompt).toBe("Why is chlorophyll essential for photosynthesis?");
+  });
+});

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  Check, Cloud, Cpu, Download, Eye, EyeOff, FileQuestion, KeyRound, Loader2, LockKeyhole, Smartphone, Trash2, Volume2, Zap,
+  Check, Cloud, Cpu, Download, Eye, EyeOff, FileQuestion, KeyRound, Loader2, LockKeyhole, RotateCcw, Smartphone, Trash2, Volume2, Zap,
 } from "lucide-react";
 import type { ProviderId, Settings as SettingsT } from "../lib/types";
 import { OPENROUTER_MODELS, looksLikeOpenRouterKey, openRouterChat } from "../lib/openrouter";
@@ -8,6 +8,7 @@ import { MODELS, webllm } from "../lib/webllm";
 import { Card, SectionTitle, beep } from "./ui";
 import PrecachePanel from "./PrecachePanel";
 import { cn } from "@/utils/cn";
+import { refreshMemory } from "@/shared/triviaCache";
 
 interface Props {
   settings: SettingsT;
@@ -97,6 +98,11 @@ export default function Settings(p: Props) {
       p.onToast("Could not clear cache");
       setClearing(false);
     }
+  }
+
+  function refreshMemoryNow() {
+    const report = refreshMemory();
+    p.onToast(report.cleared.length ? `Memory refreshed · ${report.cleared.join(", ")}` : "Nothing to refresh");
   }
 
   const keyOk = looksLikeOpenRouterKey(s.openrouterKey);
@@ -230,6 +236,19 @@ export default function Settings(p: Props) {
             <FileQuestion className="h-4 w-4" /> Open past questions
           </button>
         </details>
+
+        <Card>
+          <SectionTitle>Memory & cache</SectionTitle>
+          <p className="text-[12px] leading-relaxed text-white/45">
+            Refresh memory clears the in-memory caches only: research results, embedding vectors and pre-buffered questions. Saved history, dedup memory and downloaded models are kept. The Home screen's Delete Cache removes persisted trivia data as well.
+          </p>
+          <button
+            onClick={refreshMemoryNow}
+            className="mt-3 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-white/5 text-sm font-bold text-white/80 ring-1 ring-white/10 transition active:scale-[0.99]"
+          >
+            <RotateCcw className="h-4 w-4" /> Refresh memory
+          </button>
+        </Card>
 
         <Card>
           <SectionTitle>Install as Android APK</SectionTitle>

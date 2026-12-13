@@ -12,8 +12,9 @@
  * @/shared/modelCache (deleted automatically when the app closes).
  */
 
-import { clearKnowledgeCache } from "@/modules/forge/lib/knowledge";
+import { clearKnowledgeMemory } from "@/modules/forge/lib/knowledge";
 import { clearResearchCache } from "@/modules/strike/lib/internetResearch";
+import { resetRelayPipeline } from "@/modules/strike/lib/questionPipeline";
 import { clearEmbeddingCache } from "@/shared/embeddings";
 
 /** localStorage keys holding generated trivia data. */
@@ -50,17 +51,30 @@ export function deleteTriviaCache(): TriviaCacheReport {
   }
 
   // In-memory caches (safe to reset; they simply refill on next use).
-  try {
-    clearKnowledgeCache();
-  } catch { /* noop */ }
-  try {
-    clearResearchCache();
-  } catch { /* noop */ }
-  try {
-    clearEmbeddingCache();
-  } catch { /* noop */ }
+  refreshMemory();
 
   return { bytesFreed, keysRemoved };
+}
+
+export interface MemoryRefreshReport {
+  /** Names of the in-memory caches that were reset. */
+  cleared: string[];
+}
+
+/** Reset only the IN-MEMORY trivia caches:
+ *   • research results and the country atlas,
+ *   • embedding vectors,
+ *   • BrainForge's researched-knowledge cache,
+ *   • SageStrike's pre-generated relay questions.
+ *  Persisted history/dedup memory on disk and loaded AI models are
+ *  deliberately left alone. Never throws. */
+export function refreshMemory(): MemoryRefreshReport {
+  const cleared: string[] = [];
+  try { clearKnowledgeMemory(); cleared.push("knowledge"); } catch { /* noop */ }
+  try { clearResearchCache(); cleared.push("research"); } catch { /* noop */ }
+  try { clearEmbeddingCache(); cleared.push("embeddings"); } catch { /* noop */ }
+  try { resetRelayPipeline(); cleared.push("question buffer"); } catch { /* noop */ }
+  return { cleared };
 }
 
 /** Human-readable size for the report (e.g. "12.4 KB"). */

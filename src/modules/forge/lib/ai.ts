@@ -10,7 +10,8 @@ import {
   recordAskedPrompt,
   recordQuestion,
 } from "./store";
-import { findSemanticDuplicate, rankBySimilarity } from "@/shared/embeddings";
+import { embeddingReady, findSemanticDuplicateNonBlocking, rankBySimilarity, warmEmbeddings } from "@/shared/embeddings";
+import { wordCentricQuestionProblem } from "@/shared/topicGuard";
 
 /* Live search is performed by the app and passed to WebLLM as retrieval context.
    Model-created questions are accepted only when their answer is supported by an
@@ -48,6 +49,9 @@ const QUESTION_ASPECTS = [
   "a small but verifiable distinguishing detail that separates it from a related thing",
   "a boundary or edge case — when it breaks, fails, or does not apply",
   "its relationship to a neighbouring field or closely related subtopic",
+  "the general idea — the one-sentence mental model of the topic",
+  "the central focus of the field or what practitioners concentrate on",
+  "an ethical or moral dimension and why it matters",
 ];
 
 function aspectFor(index: number): string {
@@ -58,15 +62,21 @@ function aspectFor(index: number): string {
 /* ── ONE question per request ── small JSON, fast on 1B–3B on-device models ── */
 function buildSystemOne(topic: string, difficulty: string, k: Knowledge | null): string {
   const grounded = !!k?.context;
+  // Salient source vocabulary minus the topic's own words: a map of the core
+  // knowledge behind the typed topic.
+  const topicWords = new Set(topic.toLocaleLowerCase().split(/\W+/).filter(Boolean));
+  const coreConcepts = k ? [...k.keywords].filter((word) => word.length > 3 && !topicWords.has(word)).slice(0, 10) : [];
   return `You write ONE multiple-choice quiz question at a time about the topic: "${topic}".
 ${grounded ? `The app performed a live internet search and supplied the results below. Use the supplied related-topic sources as your search index. Do not answer from memory.` : ""}
+${coreConcepts.length ? `The sources actually discuss these core concepts: ${coreConcepts.join(", ")}. Prefer questions about them over the literal topic word.\n` : ""}
 STRICT RULES:
 1. Write one clear question that probes the ideas behind the user's full subject or one of its related subtopics — ${DIFF_HINT[difficulty] ?? DIFF_HINT.medium}. Ask how/why/what-if: mechanisms, causes and effects, comparisons, assumptions, applications, or consequences.
 2. Use only the selected article's source text. Exactly 4 options; exactly one is correct.
 3. Do NOT quiz on verbatim wording. The correct option should be phrased in your OWN words, and the distractors should be plausible misunderstandings rather than random word swaps. The question should reward genuine understanding, not memorized or lifted text.
 4. The correct option must appear in source_quote, which is the exact full source sentence that supports it. Copy the quote exactly from the source text; never invent or paraphrase the quote.
 5. "answer" is the 0-based index (0,1,2,3); "explanation" is one short factual sentence.
-6. No duplicate questions, no "all/none of the above". Output only compact JSON, no markdown or commentary.
+6. The topic is a LENS, not the answer: never quiz the typed word itself (what it means, spelling, pronunciation, etymology, abbreviation). Ask about core knowledge, the central focus, the general idea, or an ethical/moral dimension behind it. Do not open the question with "In ${topic}, ...", and never use the "In X, which of these is being described?" fill-in-the-blank template.
+7. No duplicate questions, no "all/none of the above". Output only compact JSON, no markdown or commentary.
 Format: {"q":"...","options":["...","...","...","..."],"answer":0,"explanation":"...","source_quote":"exact sentence copied from source"}`;
 }
 
@@ -77,7 +87,9 @@ function makeRunners(ctx: AIContext): Array<{ id: ProviderId; label: string; ava
     openRouterChat(ctx.openrouterKey, ctx.openrouterModel, [{ role: "system", content: sys }, { role: "user", content: user }], { maxTokens: 400, temperature: 0.4 });
   const pu: Runner = (sys, user) => puterChat(`${sys}\n\n${user}`);
   const wl: Runner = (sys, user) =>
-    webllm.chat([{ role: "system", content: sys }, { role: "user", content: user }], undefined, 360, 0.35);
+    // Stop at the completed JSON object (and any markdown fence) instead of
+    // letting the model decode filler after it.
+    webllm.chat([{ role: "system", content: sys }, { role: "user", content: user }], undefined, 360, 0.35, ["}\n", "```"]);
 
   const all = [
     { id: "webllm" as const, label: "On-device AI", available: webllm.webgpu, run: wl },
@@ -220,13 +232,19 @@ export class QuizSession {
       // embedding similarity to the topic so early questions come from the
       // most relevant material. The main article (first source) stays first.
       try {
-        const ranked = await rankBySimilarity(
-          this.category,
-          k.sources.map((source) => `${source.title}. ${source.extract.slice(0, 600)}`),
-        );
-        if (ranked && ranked.length === k.sources.length && ranked[0] === 0) {
-          const main = k.sources[0];
-          k.sources = [main, ...ranked.slice(1).map((index) => k.sources[index])];
+        // Never delay the first question on loading the embedding model:
+        // warm it in the background and keep the fetch order for now.
+        if (embeddingReady()) {
+          const ranked = await rankBySimilarity(
+            this.category,
+            k.sources.map((source) => `${source.title}. ${source.extract.slice(0, 600)}`),
+          );
+          if (ranked && ranked.length === k.sources.length && ranked[0] === 0) {
+            const main = k.sources[0];
+            k.sources = [main, ...ranked.slice(1).map((index) => k.sources[index])];
+          }
+        } else {
+          warmEmbeddings();
         }
       } catch {
         /* semantic ranking is best-effort — fetch order stands */
@@ -384,7 +402,8 @@ export class QuizSession {
   private async isSemanticDuplicate(q: Question): Promise<boolean> {
     const pool = [...this.asked.slice(-12), ...[...this.usedQuestionKeys].slice(-12)];
     if (!pool.length) return false;
-    const duplicate = await findSemanticDuplicate(q.q, pool);
+    // Non-blocking: never waits for the embedding model to load.
+    const duplicate = await findSemanticDuplicateNonBlocking(q.q, pool);
     return duplicate !== null;
   }
 
@@ -426,7 +445,12 @@ function parseOne(raw: string, category: string, difficulty: string): Question |
   if (!data || typeof data !== "object") return null;
   const item = Array.isArray(data) ? data[0] : Array.isArray(data.questions) ? data.questions[0] : data.question && typeof data.question === "object" ? data.question : data;
   if (!item || typeof item !== "object") return null;
-  return parseQuestions(JSON.stringify({ questions: [item] }), category, difficulty, 1)[0] ?? null;
+  const question = parseQuestions(JSON.stringify({ questions: [item] }), category, difficulty, 1)[0] ?? null;
+  // The topic is a lens, not the answer: drop definition-style questions so
+  // the caller retries (or falls back to a source question) instead of
+  // serving the typed word back to the player.
+  if (question && wordCentricQuestionProblem(question.q, category, question.options[question.answer])) return null;
+  return question;
 }
 
 /* ── robust parser: handles fences, <think>, top-level arrays, letter answers, alt field names ── */
@@ -498,6 +522,10 @@ function resolveAnswer(a: unknown, opts: string[]): number {
 }
 
 function extractJson(text: string): any | null {
+  // A stop sequence on the closing brace can cut the final "}" from an
+  // otherwise complete object; restore it before parsing.
+  const trimmed = text.trimEnd();
+  if (trimmed.startsWith("{") && !trimmed.endsWith("}")) text = `${trimmed}}`;
   // Try whole string first.
   try {
     return JSON.parse(text);

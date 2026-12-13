@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { deleteTriviaCache, formatCacheSize } from "./triviaCache";
+import { deleteTriviaCache, formatCacheSize, refreshMemory } from "./triviaCache";
 
 describe("trivia cache deleter", () => {
   beforeEach(() => {
@@ -29,6 +29,18 @@ describe("trivia cache deleter", () => {
     const report = deleteTriviaCache();
     expect(report.keysRemoved).toBe(0);
     expect(report.bytesFreed).toBe(0);
+  });
+
+  it("refreshMemory resets in-memory caches but keeps persisted memory", () => {
+    localStorage.setItem("sagestrike.askedPrompts.v1", JSON.stringify(["a"]));
+    localStorage.setItem("bf_knowledge_v2", JSON.stringify({ volcanoes: { at: 1, k: { topic: "volcanoes" } } }));
+
+    const report = refreshMemory();
+
+    expect(report.cleared).toEqual(expect.arrayContaining(["knowledge", "research", "embeddings", "question buffer"]));
+    // Persisted dedup/history memory is untouched.
+    expect(localStorage.getItem("sagestrike.askedPrompts.v1")).not.toBeNull();
+    expect(localStorage.getItem("bf_knowledge_v2")).not.toBeNull();
   });
 
   it("formats sizes readably", () => {

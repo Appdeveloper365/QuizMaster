@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ExternalLink, Home, LoaderCircle, Sparkles } from "lucide-react";
+import { ArrowRight, ExternalLink, Home, LoaderCircle, RotateCcw, Sparkles } from "lucide-react";
 import { QuizSession } from "./lib/ai";
 import { waitForPuter, signInWithPuter, isSignedIn, getUser } from "./lib/puter";
 import { webllm } from "./lib/webllm";
@@ -9,6 +9,7 @@ import type { ProviderId, PuterUser, Question, Settings } from "./lib/types";
 import "./index.css";
 import { beep } from "./components/ui";
 import { cn } from "@/utils/cn";
+import { refreshMemory } from "@/shared/triviaCache";
 
 // One-time startup guard — StrictMode double-invokes effects in development.
 let booted = false;
@@ -52,6 +53,7 @@ export default function App({ onBack }: { onBack?: () => void }) {
   const [puterUser, setPuterUser] = useState<PuterUser | null>(null);
   const [showOpenRouterKey, setShowOpenRouterKey] = useState(settings.provider === "openrouter");
   const [status, setStatus] = useState("");
+  const [memoryNote, setMemoryNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const sessionRef = useRef<SessionSlot | null>(null);
@@ -254,6 +256,14 @@ export default function App({ onBack }: { onBack?: () => void }) {
     window.open("https://openrouter.ai/keys", "_blank", "noopener,noreferrer");
   }
 
+  /** Reset in-memory caches (research, embeddings, buffered questions) without
+   *  touching saved history or the loaded model. */
+  function refreshMemoryNow() {
+    const report = refreshMemory();
+    setMemoryNote(report.cleared.length ? "Memory refreshed" : "Nothing to refresh");
+    window.setTimeout(() => setMemoryNote(null), 4000);
+  }
+
   const canStart = subject.trim().length >= 2 && !busy && !sessionActive;
 
   return (
@@ -319,6 +329,18 @@ export default function App({ onBack }: { onBack?: () => void }) {
               {item.label}
             </button>
           ))}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={refreshMemoryNow}
+            title="Clear in-memory caches (research, embeddings, buffered questions). Saved history and the loaded model are kept."
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl px-3 text-xs font-bold text-[#73796e] transition hover:bg-[#e9ece3] active:scale-[0.98]"
+          >
+            <RotateCcw className="h-4 w-4" /> Refresh memory
+          </button>
+          {memoryNote && <span role="status" className="text-xs font-semibold text-[#747a70]">{memoryNote}</span>}
         </div>
 
         {busy && (

@@ -4,11 +4,11 @@
  *   • slots[0]      — the question on screen being answered right now
  *   • slots[1..n-1] — questions being pre-generated behind the scenes
  *
- * Depth adapts between PIPELINE_DEPTH (2) and PIPELINE_DEPTH_MAX (3):
+ * Depth adapts between PIPELINE_DEPTH (2) and PIPELINE_DEPTH_ULTRA (4):
  *   • It starts at 2 (current + one pre-generated).
- *   • When the resident model has been generating quickly (average of the
- *     last few slot generations under FAST_GENERATION_MS) and nothing is
- *     failing, it expands to 3 so a fast reader never hits a visible gap.
+ *   • When the resident model has been generating quickly it expands: 3 slots
+ *     under FAST_GENERATION_MS, 4 under ULTRA_GENERATION_MS, so a fast reader
+ *     never hits a visible gap.
  *   • When generations slow down (average over SLOW_GENERATION_MS), fail,
  *     or Data Saver is on, it contracts back to 2 — a struggling device
  *     should not spend GPU time pre-generating questions the player will
@@ -36,17 +36,23 @@ import { noteTiming, nowMs, recentTimings, type StageTiming } from "./genTiming"
 import type { InternetResearch } from "./internetResearch";
 import { QUESTION_ASPECTS, factKeyForQuestion, type QuestionSteer } from "./quizGeneration";
 import { loadAskedPrompts, loadSubjectFacts, recordPrompt, recordQuestionFact } from "./storage";
-import { findSemanticDuplicate } from "@/shared/embeddings";
+import { findSemanticDuplicate, findSemanticDuplicateNonBlocking } from "@/shared/embeddings";
 
 /** Base number of pipeline slots: the question on screen + one pre-generated. */
 export const PIPELINE_DEPTH = 2;
-/** Maximum adaptive depth: on screen + TWO pre-generated (fast devices only). */
+/** Maximum adaptive depth on comfortably fast devices: on screen + TWO pre-generated. */
 export const PIPELINE_DEPTH_MAX = 3;
+/** Adaptive depth on very fast devices: on screen + THREE pre-generated. */
+export const PIPELINE_DEPTH_ULTRA = 4;
 
 /** Average slot-generation time (ms) below which the pipeline expands to
  *  PIPELINE_DEPTH_MAX — generation is outrunning the answer cycle, so an
  *  extra buffered question removes any chance of a visible gap. */
 const FAST_GENERATION_MS = 6_000;
+/** Average slot-generation time (ms) below which the pipeline expands to
+ *  PIPELINE_DEPTH_ULTRA — the model is more than twice as fast as the answer
+ *  cycle, so a fourth slot stays full without stealing GPU time. */
+const ULTRA_GENERATION_MS = 2_500;
 /** Average slot-generation time (ms) above which the pipeline contracts back
  *  to PIPELINE_DEPTH — the device cannot keep a deep buffer filled, and
  *  pre-generating more would spend GPU time the current question needs. */
@@ -141,8 +147,12 @@ function updateAdaptiveDepth(): void {
   } else if (recentGenerationMs.length > 0) {
     const window = recentGenerationMs.slice(-DEPTH_WINDOW);
     const avg = window.reduce((sum, ms) => sum + ms, 0) / window.length;
-    if (avg < FAST_GENERATION_MS) targetDepth = PIPELINE_DEPTH_MAX;
+    if (avg < ULTRA_GENERATION_MS) targetDepth = PIPELINE_DEPTH_ULTRA;
+    else if (avg < FAST_GENERATION_MS) targetDepth = PIPELINE_DEPTH_MAX;
     else if (avg > SLOW_GENERATION_MS) targetDepth = PIPELINE_DEPTH;
+    // Hysteresis: between the fast and slow thresholds keep the current
+    // depth, but never stay at ULTRA once the model is no longer ultra-fast.
+    else targetDepth = Math.min(targetDepth, PIPELINE_DEPTH_MAX);
   }
   syncSlotCount();
   // If the buffer just expanded, start filling the new slot right away.
@@ -369,12 +379,6 @@ async function generateIntoSlot(idx: number, model: string, epoch: number): Prom
         attemptIndex >= 1, // reinforceTopic on retries — tell the model to self-correct
         steer,
       );
-      // Semantic dedup: the embedding model catches paraphrase-level repeats
-      // the lexical checks in parseSingleQuestion cannot see. Best-effort —
-      // when embeddings are unavailable this is a no-op and the lexical
-      // checks remain the source of truth.
-      const duplicateOf = await findSemanticDuplicate(generated.prompt, exclude.slice(-12));
-      if (duplicateOf) continue;
       question = generated;
     } catch { /* escalate the angle, then give up silently */ }
   }
@@ -382,7 +386,13 @@ async function generateIntoSlot(idx: number, model: string, epoch: number): Prom
   if (question) {
     lastModelDurationMs = nowMs() - generationStarted;
     noteTiming("slot.generate", lastModelDurationMs);
-    return commitToSlot(idx, question, model, epoch, "model");
+    const outcome = commitToSlot(idx, question, model, epoch, "model");
+    // Semantic dedup runs AFTER the slot is committed: the embedding model
+    // catches paraphrase-level repeats the lexical checks miss, but it must
+    // never sit between the model and a ready question. If it flags this
+    // question later, the still-unused slot is emptied and refilled.
+    void dropIfSemanticDuplicate(idx, question, epoch, exclude);
+    return outcome;
   }
 
   // ── Zero-latency extractive floor ──
@@ -416,6 +426,22 @@ function commitToSlot(idx: number, question: Question, modelLabel: string, epoch
   recordQuestionFact(pipelineSubject, factKey);
   slots[idx] = { question, model: modelLabel, status: "ready", error: null };
   return _source;
+}
+
+/** Background semantic dedup for a committed slot: empty it and refill when
+ *  the embedding model says the question is a paraphrase of something already
+ *  asked. Epoch- and identity-guarded so a promoted or reset slot is never
+ *  touched. Best-effort — when embeddings are unavailable this is a no-op. */
+function dropIfSemanticDuplicate(idx: number, question: Question, epoch: number, pool: string[]): void {
+  void findSemanticDuplicate(question.prompt, pool.slice(-12))
+    .then((duplicateOf) => {
+      if (!duplicateOf || epoch !== pipelineEpoch) return;
+      const slot = slots[idx];
+      if (!slot || slot.status !== "ready" || slot.question?.id !== question.id) return;
+      slots[idx] = emptySlot();
+      void refillPipeline();
+    })
+    .catch(() => undefined);
 }
 
 /** Resolve the single resident model for the pipeline. */
@@ -475,8 +501,10 @@ export async function seedRelayPipeline(params: RelayParams): Promise<Question> 
         attemptIndex >= 1, // reinforceTopic on retries — tell the model to self-correct
         steer,
       );
-      // Semantic dedup against everything asked before (best-effort).
-      const duplicateOf = await findSemanticDuplicate(generated.prompt, exclude.slice(-12));
+      // Best-effort semantic dedup that never delays the first question: if
+      // the embedding model is not resident yet it is warmed in the
+      // background and the question is accepted on the lexical checks alone.
+      const duplicateOf = await findSemanticDuplicateNonBlocking(generated.prompt, exclude.slice(-12));
       if (duplicateOf) continue;
       question = generated;
     } catch (caught) {

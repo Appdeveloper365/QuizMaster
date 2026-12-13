@@ -134,6 +134,28 @@ describe("Forge: cross-session no-repeat — end to end", () => {
     expect(loadAskedPrompts().size).toBe(2);
   });
 
+  it("discards a definition-style model question instead of surfacing the typed word", async () => {
+    CHAT_QUEUE.push(
+      verified("What is photosynthesis?", "about 500 liters of oxygen per hectare each year"),
+    );
+    const session = await makeSession();
+    const q = await session.nextQuestion();
+    expect(q).not.toBeNull();
+    expect(q!.q).not.toBe("What is photosynthesis?");
+    // The rejected prompt is never remembered as asked.
+    expect(loadAskedPrompts().has("What is photosynthesis?")).toBe(false);
+  });
+
+  it("discards a circular question that names the topic and answers with it", async () => {
+    CHAT_QUEUE.push(
+      verified("In Photosynthesis, which of these is being described?", "photosynthesis"),
+    );
+    const session = await makeSession();
+    const q = await session.nextQuestion();
+    expect(q).not.toBeNull();
+    expect(q!.q).not.toBe("In Photosynthesis, which of these is being described?");
+  });
+
   it("persists up to the dedup limit without overflowing storage", async () => {
     for (let i = 0; i < DEDUP_LIMIT + 20; i++) recordAskedPrompt(`Prompt ${i}`);
     expect(loadAskedPrompts().size).toBeLessThanOrEqual(DEDUP_LIMIT);
