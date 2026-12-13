@@ -17,7 +17,11 @@ export interface BundledModel {
   sizeMB?: number;
 }
 
-const MANIFEST_URL = "/models/bundled-manifest.json";
+/** Base URL of the models folder, resolved against the page so it works at a
+ *  domain root (APK, localhost dev) AND under a GitHub Pages subpath
+ *  (/QuizMaster-app/). Always ends with a trailing slash. */
+const MODELS_BASE = new URL("models/", document.baseURI).href;
+const MANIFEST_URL = MODELS_BASE + "bundled-manifest.json";
 
 let manifestPromise: Promise<Map<string, BundledModel>> | null = null;
 
@@ -51,9 +55,9 @@ export async function buildAppConfig(prebuiltAppConfig: any): Promise<any> {
     const original = prebuiltAppConfig.model_list.find((m: any) => m.model_id === id) ?? {};
     modelList.push({
       ...original,
-      model: `/models/${id}/`,
+      model: `${MODELS_BASE}${id}/`,
       model_id: id,
-      model_lib: `/models/${id}/${bundledInfo.modelLib}`,
+      model_lib: `${MODELS_BASE}${id}/${bundledInfo.modelLib}`,
     });
   }
   return { ...prebuiltAppConfig, model_list: modelList };
