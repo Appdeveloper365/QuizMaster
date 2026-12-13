@@ -17,15 +17,25 @@ const THEME_COLORS: Record<ModuleId | "home", string> = {
   info: "#10131b",
 };
 
+// Browser tab / recents title per shell so the tab bar always names the module.
+const TITLES: Record<ModuleId | "home", string> = {
+  home: "QuizMaster — AI Quiz Arena",
+  sage: "SageStrike — QuizMaster",
+  forge: "BrainForge — QuizMaster",
+  info: "App Info — QuizMaster",
+};
+
 export default function App() {
   const [moduleId, setModuleId] = useState<ModuleId | null>(null);
   const moduleIdRef = useRef<ModuleId | null>(null);
   moduleIdRef.current = moduleId;
 
   useEffect(() => {
-    const color = moduleId ? THEME_COLORS[moduleId] : THEME_COLORS.home;
+    const key = moduleId ?? "home";
+    const color = THEME_COLORS[key];
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", color);
+    document.title = TITLES[key];
   }, [moduleId]);
 
   // Android hardware back button: return from a module to Home instead of closing the app.

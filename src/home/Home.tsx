@@ -94,6 +94,14 @@ export function Home({ onEnter }: { onEnter: (id: string) => void }) {
         </p>
       </div>
 
+      <div className="quizhome-cache">
+        <button type="button" className="quizhome-cache-btn" onClick={handleDeleteCache}>
+          <Trash2 size={14} />
+          <span>Delete Cache</span>
+        </button>
+        {cacheNote && <span className="quizhome-cache-note" role="status">{cacheNote}</span>}
+      </div>
+
       <div className="quizhome-grid">
         {MODULES.map((module) => (
           <ModuleCard key={module.id} module={module} onEnter={onEnter} />
@@ -103,14 +111,6 @@ export function Home({ onEnter }: { onEnter: (id: string) => void }) {
       <p className="quizhome-foot">
         Each module shares the same QuizMaster package but loads its own styles and logic in isolation. Select a module to launch it.
       </p>
-
-      <div className="quizhome-cache">
-        <button type="button" className="quizhome-cache-btn" onClick={handleDeleteCache}>
-          <Trash2 size={14} />
-          <span>Delete Cache</span>
-        </button>
-        {cacheNote && <span className="quizhome-cache-note" role="status">{cacheNote}</span>}
-      </div>
     </div>
   );
 }

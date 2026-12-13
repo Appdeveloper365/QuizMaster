@@ -300,10 +300,10 @@ export default function App({ onBack }: { onBack?: () => void }) {
             {modelBusy ? "Loading WebLLM..." : "WebLLM"}
           </button>
           <button onClick={choosePuter} className={cn("min-h-12 rounded-2xl border px-2 text-sm font-bold transition active:scale-[0.98]", settings.provider === "puter" ? "border-[#89987d] bg-white text-[#263024]" : "border-[#dedfdc] bg-[#eceee7] text-[#777d73]")}>
-            {puterUser?.username ? `Puter · ${puterUser.username}` : "Puter sign in"}
+            {puterUser?.username ? `Puter · ${puterUser.username}` : "Puter"}
           </button>
           <button onClick={chooseOpenRouter} className={cn("min-h-12 rounded-2xl border px-2 text-sm font-bold transition active:scale-[0.98]", settings.provider === "openrouter" ? "border-[#89987d] bg-white text-[#263024]" : "border-[#dedfdc] bg-[#eceee7] text-[#777d73]")}>
-            OpenRouter sign in
+            OpenRouter
           </button>
         </div>
 

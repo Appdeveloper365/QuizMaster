@@ -37,7 +37,7 @@ export default function AppInfo({ onBack }: AppInfoProps) {
 
         <p className="qminfo-lead">
           What the app is, how your data is handled, our security posture, and the terms of use.
-          Each section is folded — tap a heading to expand or collapse it.
+          Each section can be folded — tap a heading to collapse or expand it.
         </p>
 
         <div className="qminfo-docs">
