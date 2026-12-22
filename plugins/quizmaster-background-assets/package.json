@@ -1,0 +1,12 @@
+{
+  "name": "quizmaster-background-assets",
+  "version": "1.0.0",
+  "description": "Capacitor plugin for Apple Background Assets — download and serve WebLLM model packs",
+  "main": "src/index.ts",
+  "types": "src/definitions.ts",
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    }
+  }
+}

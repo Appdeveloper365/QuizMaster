@@ -1,5 +1,6 @@
 import type { ChatMsg, ModelSpec, ModelState, PrecacheStatus } from "./types";
-import { buildAppConfig, getBundledModels } from "@/shared/bundled";
+import { getBundledModels } from "@/shared/bundled";
+import { buildAppConfigWithPacks, isPackInstalled } from "@/shared/backgroundAssets";
 
 /* ─────────────────────────────────────────────────────────────
    WebLLM Precache Helper — on-device AI Assist models.
@@ -313,6 +314,18 @@ class WebLLMManager {
       });
       return true;
     }
+    // iOS: weights delivered as a Background Assets pack installed on device.
+    if (await isPackInstalled(id)) {
+      const st = this.states.get(id);
+      this.set(id, {
+        cached: true,
+        status: "queued",
+        progress: 1,
+        downloadedMB: st?.spec.sizeMB ?? 0,
+        detail: "Downloaded with the app — loads without a download",
+      });
+      return true;
+    }
     try {
       const lib = await this.loadLib();
       if (typeof lib.hasModelInCache === "function") {
@@ -445,9 +458,10 @@ class WebLLMManager {
     const CreateMLCEngine = lib.CreateMLCEngine ?? lib.default?.CreateMLCEngine;
     if (!CreateMLCEngine) throw new Error("WebLLM engine failed to load.");
 
-    // Bundled models resolve to local /models/ paths; everything else keeps
-    // the stock HuggingFace flow (falls back gracefully when nothing is bundled).
-    const appConfig = await buildAppConfig(lib.prebuiltAppConfig);
+    // Bundled models resolve to local /models/ paths; iOS packs installed via
+    // Apple Background Assets resolve to ba-models:// URLs; everything else
+    // keeps the stock HuggingFace flow (falls back gracefully).
+    const appConfig = await buildAppConfigWithPacks(lib.prebuiltAppConfig);
 
     this.progressTarget = id;
     this.set(id, { status: "downloading", progress: 0, detail: "Starting background download…" });
