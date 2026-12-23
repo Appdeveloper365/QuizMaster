@@ -212,7 +212,7 @@ insert_before(
     '\t\t\t);\n'
     '\t\t\trunOnlyForDeploymentPostprocessing = 0;\n'
     '\t\t\tshellPath = /bin/sh;\n'
-    '\t\t\tshellScript = "set -e\\nif [ -d \\"${BUILT_PRODUCTS_DIR}/BackgroundDownload.appex\\" ]; then\\n\\tmkdir -p \\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Extensions\\"\\n\\trm -rf \\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Extensions/BackgroundDownload.appex\\"\\n\\tcp -R \\"${BUILT_PRODUCTS_DIR}/BackgroundDownload.appex\\" \\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Extensions/\\"\\nfi\\n";\n'
+    '\t\t\tshellScript = "set -e\\nSRC=\"${BUILT_PRODUCTS_DIR}/BackgroundDownload.appex\"\\nDST_DIR=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Extensions\"\\nif [ -e \"${SRC}\" ]; then\\n\\tmkdir -p \"${DST_DIR}\"\\n\\trm -rf \"${DST_DIR}/BackgroundDownload.appex\"\\n\\tditto \"${SRC}\" \"${DST_DIR}/BackgroundDownload.appex\"\\nfi\\n";\n'
     '\t\t\tshowEnvVarsInLog = 0;\n'
     '\t\t};\n',
 )
