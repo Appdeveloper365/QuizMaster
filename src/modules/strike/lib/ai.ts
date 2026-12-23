@@ -229,10 +229,15 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
         try {
           await BackgroundAssets.downloadPack({ modelId: model });
           refreshInstalledPacks(); // drop the stale "not installed" snapshot
-        } catch {
+        } catch (caught) {
+          // Surface the underlying AssetPackManager error — a generic message
+          // hides whether Apple's CDN rejected the pack, the network failed,
+          // or the pack is not attached to the app version in App Store Connect.
+          const detail = getErrorMessage(caught, "unknown error");
           throw new Error(
-            `The ${model} model pack could not be downloaded. It is delivered via Apple Background Assets ` +
-            `(iOS 26+). Check your connection, or use a cloud provider instead.`
+            `The ${model} model pack could not be downloaded (${detail}). ` +
+            `It is delivered via Apple Background Assets (iOS 26+). Check your connection, ` +
+            `or use a cloud provider instead.`
           );
         }
       }
