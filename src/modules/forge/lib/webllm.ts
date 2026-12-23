@@ -304,7 +304,9 @@ class WebLLMManager {
 
   async checkCache(id: string): Promise<boolean> {
     // Weights shipped in the APK — report as cached before probing engine storage.
-    if ((await getBundledModels()).has(id)) {
+    // iOS exception: the IPA strips the weights (they ship as Background Assets
+    // packs), so "bundled" only counts when the pack is actually installed.
+    if ((await getBundledModels()).has(id) && (!isIOSPlatform() || (await isPackInstalled(id)))) {
       const st = this.states.get(id);
       this.set(id, {
         cached: true,

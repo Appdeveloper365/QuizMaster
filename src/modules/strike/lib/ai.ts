@@ -3,7 +3,7 @@ import type { Difficulty, Question } from "../types";
 import { fetchInternetResearch, type InternetResearch } from "./internetResearch";
 import { createSingleQuestionMessages, parseSingleQuestion, SINGLE_QUESTION_SCHEMA, type QuestionSteer } from "./quizGeneration";
 import { isBundledModel } from "@/shared/bundled";
-import { buildAppConfigWithPacks, isPackInstalled, BackgroundAssets } from "@/shared/backgroundAssets";
+import { buildAppConfigWithPacks, isPackInstalled, refreshInstalledPacks, BackgroundAssets } from "@/shared/backgroundAssets";
 import { isIOSPlatform, IOS_SAFE_MODEL_MB, STRIKE_IOS_MODEL_ID } from "./modelConfig";
 import { ensurePuter } from "@/shared/puter";
 import { openRouterChat } from "@/shared/openrouter";
@@ -220,10 +220,15 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
   // changes or disappears.
   if (isIOSPlatform()) {
     for (const model of wanted) {
-      if (!(await isBundledModel(model)) && !(await isPackInstalled(model))) {
+      // NOTE: bundled-in-manifest models DO need the pack download on iOS —
+      // the iOS bundle strips the weights (only Android ships them inline).
+      // Skipping the download here left the engine pointing at /models/<id>/,
+      // which 404s on iOS ("load failed").
+      if (!(await isPackInstalled(model))) {
         onProgress(0, `Preparing ${model} via Apple Background Assets…`);
         try {
           await BackgroundAssets.downloadPack({ modelId: model });
+          refreshInstalledPacks(); // drop the stale "not installed" snapshot
         } catch {
           throw new Error(
             `The ${model} model pack could not be downloaded. It is delivered via Apple Background Assets ` +

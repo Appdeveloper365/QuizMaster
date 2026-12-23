@@ -77,6 +77,11 @@ export async function isPackInstalled(id: string): Promise<boolean> {
   return (await getInstalledPackModels()).has(id);
 }
 
+/** Drop the cached pack-status snapshot (call after a download completes). */
+export function refreshInstalledPacks(): void {
+  installedPromise = null;
+}
+
 /**
  * Merge Background-Assets-installed packs into the WebLLM app config.
  * Runs on top of buildAppConfig (bundled-in-binary models); for each
@@ -93,17 +98,41 @@ export async function isPackInstalled(id: string): Promise<boolean> {
 export async function buildAppConfigWithPacks(prebuiltAppConfig: any): Promise<any> {
   const config = await buildAppConfig(prebuiltAppConfig);
   const installed = await getInstalledPackModels();
-  if (!installed.size || !config?.model_list) return config;
+  if (!config?.model_list) return config;
   const bundled = await getBundledModels();
   const modelList = config.model_list.map((m: any) => {
-    if (!installed.has(m.model_id)) return m;
-    const modelLib = bundled.get(m.model_id)?.modelLib;
-    if (!modelLib) return m; // no manifest entry — keep stock HuggingFace flow
-    return {
-      ...m,
-      model: `/_ba-models/${m.model_id}/`,
-      model_lib: `/_ba-models/${m.model_id}/${modelLib}`,
-    };
+    if (installed.has(m.model_id)) {
+      const modelLib = bundled.get(m.model_id)?.modelLib;
+      if (modelLib) {
+        return {
+          ...m,
+          model: `/_ba-models/${m.model_id}/`,
+          model_lib: `/_ba-models/${m.model_id}/${modelLib}`,
+        };
+      }
+      return m; // no manifest entry — keep stock HuggingFace flow
+    }
+    // iOS: buildAppConfig rewrote bundled models to /models/<id>/, but the
+    // iOS bundle STRIPS the weights (they ship as asset packs). Pointing the
+    // engine there 404s ("load failed"). When the pack is not installed yet,
+    // restore the stock HuggingFace entry from the prebuilt config instead.
+    if (bundled.has(m.model_id) && isIOSPlatform()) {
+      const original = prebuiltAppConfig?.model_list?.find(
+        (o: any) => o?.model_id === m.model_id
+      );
+      if (original) return original;
+    }
+    return m;
   });
   return { ...config, model_list: modelList };
+}
+
+/** True on iOS/iPadOS (mirrors strike's isIOSPlatform without the import cycle). */
+function isIOSPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (/Macintosh/.test(ua) && typeof navigator.maxTouchPoints === "number" && navigator.maxTouchPoints > 1)
+  );
 }
