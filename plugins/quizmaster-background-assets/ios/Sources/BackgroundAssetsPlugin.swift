@@ -50,25 +50,31 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
 
     public override func load() {
         super.load()
-        guard #available(iOS 26.0, *) else { return }
+        // No automatic statusUpdates subscription here: on systems where the
+        // pack manifest does not list our packs (simulator, or a build whose
+        // asset packs are not attached in App Store Connect), consuming
+        // statusUpdates(forAssetPackWithID:) traps inside the framework
+        // (EXC_BREAKPOINT — verified on the iOS 27 simulator) and would kill
+        // the app at launch. The progress relay is started in downloadPack
+        // only after assetPack(withID:) has resolved the pack successfully.
+    }
 
-        // Track download progress for every known pack and relay to JS.
-        for modelId in Self.modelIds {
-            let packId = Self.packId(for: modelId)
-            Task { [weak self] in
-                for await update in AssetPackManager.shared.statusUpdates(forAssetPackWithID: packId) {
-                    switch update {
-                    case .downloading(_, let progress):
-                        self?.recordProgress(packId: packId, fraction: progress.fractionCompleted)
-                        self?.emit(modelId: modelId, progress: progress.fractionCompleted, error: nil)
-                    case .finished:
-                        self?.recordProgress(packId: packId, fraction: 1)
-                        self?.emit(modelId: modelId, progress: 1, error: nil)
-                    case .failed(_, let error):
-                        self?.emit(modelId: modelId, progress: 0, error: error.localizedDescription)
-                    default:
-                        break
-                    }
+    /// Relay download progress for one pack to JS until the stream ends or
+    /// the returned Task is cancelled (downloadPack cancels it when done).
+    private func startProgressRelay(packId: String, modelId: String) -> Task<Void, Never> {
+        Task { [weak self] in
+            for await update in AssetPackManager.shared.statusUpdates(forAssetPackWithID: packId) {
+                switch update {
+                case .downloading(_, let progress):
+                    self?.recordProgress(packId: packId, fraction: progress.fractionCompleted)
+                    self?.emit(modelId: modelId, progress: progress.fractionCompleted, error: nil)
+                case .finished:
+                    self?.recordProgress(packId: packId, fraction: 1)
+                    self?.emit(modelId: modelId, progress: 1, error: nil)
+                case .failed(_, let error):
+                    self?.emit(modelId: modelId, progress: 0, error: error.localizedDescription)
+                default:
+                    break
                 }
             }
         }
@@ -121,17 +127,22 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let packId = Self.packId(for: modelId)
-        Task {
+        Task { [weak self] in
             do {
                 let pack = try await AssetPackManager.shared.assetPack(withID: packId)
+                // The pack resolved — safe to subscribe to its status stream
+                // (subscribing for a pack the manifest does not list traps
+                // inside the framework, so only do this once it exists).
+                let relay = self?.startProgressRelay(packId: packId, modelId: modelId)
                 if #available(iOS 26.4, *) {
                     try await AssetPackManager.shared.ensureLocalAvailability(of: pack, requireLatestVersion: false)
                 } else {
                     try await AssetPackManager.shared.ensureLocalAvailability(of: pack)
                 }
+                relay?.cancel()
                 call.resolve()
             } catch {
-                self.emit(modelId: modelId, progress: 0, error: error.localizedDescription)
+                self?.emit(modelId: modelId, progress: 0, error: error.localizedDescription)
                 call.reject(error.localizedDescription)
             }
         }
