@@ -116,6 +116,38 @@ export function supportsWebGPU() {
   return typeof navigator !== "undefined" && "gpu" in navigator;
 }
 
+/**
+ * Make sure a WebGPU adapter is actually obtainable before the engine tries
+ * to create one. On iOS WKWebView a second engine's requestAdapter() can
+ * return null — WebLLM surfaces this as "Unable to find a compatible GPU" —
+ * while another module's engine (BrainForge) still holds the device, or
+ * transiently under memory pressure after a big Background Assets download.
+ * Probe with retries; if the adapter stays null, release any resident
+ * engine from other modules and probe again. Throws a friendly error only
+ * when the GPU is still unreachable afterwards.
+ */
+async function ensureGPUAvailable(onProgress?: (progress: number, text: string) => void): Promise<void> {
+  const gpu = (navigator as any).gpu;
+  if (!gpu) return; // supportsWebGPU() already gates the callers
+  const probe = () => gpu.requestAdapter().then((a: unknown) => a != null);
+  if (await probe().catch(() => false)) return;
+  onProgress?.(0, "GPU is busy — freeing it from other AI modules…");
+  try {
+    const { webllm } = await import("@/modules/forge/lib/webllm");
+    await webllm.releaseGPU();
+  } catch {
+    /* forge may not be bundled in this build */
+  }
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (await probe().catch(() => false)) return;
+  }
+  throw new Error(
+    "WebGPU is unavailable right now — another app feature may be holding the GPU, or the system is low on memory. " +
+    "Close other AI modules (e.g. BrainForge), restart the app, and try again. Cloud providers work meanwhile."
+  );
+}
+
 /** Release the resident engine's GPU memory (used when the app closes so the
  *  session-scoped model-cache cleanup can free everything). */
 export async function unloadWebLLMEngine(): Promise<void> {
@@ -260,9 +292,31 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
     const { prebuiltAppConfig } = await import("@mlc-ai/web-llm");
     const cacheBackend = await getCacheBackend();
     onProgress(0, "Preparing WebGPU and checking the persistent model cache…");
+    await ensureGPUAvailable(onProgress);
     try {
       await createEngineWithBackend(wanted, prebuiltAppConfig, cacheBackend, onProgress);
     } catch (error) {
+      // WebLLM's detectGPUDevice() can still hit a null adapter (race with
+      // the probe, or another module grabbing the device in between). Free
+      // other modules' engines and retry the whole engine creation once.
+      if (/compatible GPU/i.test(String(error))) {
+        onProgress(0, "GPU was busy — releasing it and retrying…");
+        try {
+          const { webllm } = await import("@/modules/forge/lib/webllm");
+          await webllm.releaseGPU();
+        } catch {
+          /* forge may not be bundled in this build */
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        try {
+          await createEngineWithBackend(wanted, prebuiltAppConfig, cacheBackend, onProgress);
+          return;
+        } catch (retryError) {
+          engine = null;
+          loadedModels = [];
+          throw retryError;
+        }
+      }
       // The Cache Storage API can fail on real model binaries even when a probe
       // passes — including non-http(s) origin errors ("request URL is not
       // http/https") when model URLs are served from capacitor://. Retry once

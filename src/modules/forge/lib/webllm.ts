@@ -554,6 +554,33 @@ class WebLLMManager {
     this.queue = [];
   }
 
+  /**
+   * Release the resident engine so another module (e.g. SageStrike) can
+   * create its own WebGPU device. On iOS WKWebView a second
+   * requestAdapter() can return null — "Unable to find a compatible GPU" —
+   * while one engine still holds the device. The model weights stay cached,
+   * so ensureModel()/precache reloads on demand afterwards.
+   */
+  async releaseGPU(): Promise<void> {
+    const engine = this.engine;
+    const id = this.activeId;
+    this.engine = null;
+    this.activeId = null;
+    if (id) {
+      this.set(id, {
+        status: "idle",
+        progress: 0,
+        detail: "GPU handed to another module — reloads on demand",
+      });
+    }
+    if (!engine) return;
+    try {
+      await engine.unload?.();
+    } catch {
+      /* engine may already be gone */
+    }
+  }
+
   resume(id?: string) {
     this.cancelled = false;
     const ids = id ? [id] : MODELS.map((m) => m.id);
