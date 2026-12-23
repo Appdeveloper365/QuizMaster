@@ -1,6 +1,7 @@
 import type { ChatMsg, ModelSpec, ModelState, PrecacheStatus } from "./types";
 import { getBundledModels } from "@/shared/bundled";
 import { buildAppConfigWithPacks, isPackInstalled } from "@/shared/backgroundAssets";
+import { isIOSPlatform } from "@/modules/strike/lib/modelConfig";
 
 /* ─────────────────────────────────────────────────────────────
    WebLLM Precache Helper — on-device AI Assist models.
@@ -461,7 +462,12 @@ class WebLLMManager {
     // Bundled models resolve to local /models/ paths; iOS packs installed via
     // Apple Background Assets resolve to same-origin /_ba-models/ paths; everything else
     // keeps the stock HuggingFace flow (falls back gracefully).
-    const appConfig = await buildAppConfigWithPacks(lib.prebuiltAppConfig);
+    // iOS: force IndexedDB — the Cache Storage API rejects the app's
+    // capacitor:// origin ("request URL is not http/https").
+    const appConfig = {
+      ...(await buildAppConfigWithPacks(lib.prebuiltAppConfig)),
+      ...(isIOSPlatform() ? { cacheBackend: "indexeddb" as const } : {}),
+    };
 
     this.progressTarget = id;
     this.set(id, { status: "downloading", progress: 0, detail: "Starting background download…" });
