@@ -191,6 +191,26 @@ insert_before(
 """,
 )
 
+# The embed script as a real multi-line string; pbxproj quoted strings need
+# C-style escaping (backslash, quote, newline, tab) — build it programmatically
+# so the escapes can never be mangled by hand.
+EMBED_SCRIPT = (
+    "set -e\n"
+    'SRC="${BUILT_PRODUCTS_DIR}/BackgroundDownload.appex"\n'
+    'DST_DIR="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Extensions"\n'
+    'if [ -e "${SRC}" ]; then\n'
+    '\tmkdir -p \"${DST_DIR}\"\n'
+    '\trm -rf \"${DST_DIR}/BackgroundDownload.appex\"\n'
+    '\tditto \"${SRC}\" \"${DST_DIR}/BackgroundDownload.appex\"\n'
+    "fi\n"
+)
+EMBED_SCRIPT_ESCAPED = (
+    EMBED_SCRIPT.replace("\\", "\\\\")
+    .replace('"', '\\"')
+    .replace("\n", "\\n")
+    .replace("\t", "\\t")
+)
+
 # 10. App target: script phase that copies the (already-signed) appex into
 # the bundle's Extensions/ directory — where Apple requires EXAppExtension-
 # Attributes extensions to live (PlugIns/ is rejected at upload).
@@ -212,7 +232,7 @@ insert_before(
     '\t\t\t);\n'
     '\t\t\trunOnlyForDeploymentPostprocessing = 0;\n'
     '\t\t\tshellPath = /bin/sh;\n'
-    '\t\t\tshellScript = "set -e\\nSRC=\"${BUILT_PRODUCTS_DIR}/BackgroundDownload.appex\"\\nDST_DIR=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Extensions\"\\nif [ -e \"${SRC}\" ]; then\\n\\tmkdir -p \"${DST_DIR}\"\\n\\trm -rf \"${DST_DIR}/BackgroundDownload.appex\"\\n\\tditto \"${SRC}\" \"${DST_DIR}/BackgroundDownload.appex\"\\nfi\\n";\n'
+    '\t\t\tshellScript = "' + EMBED_SCRIPT_ESCAPED + '";\n'
     '\t\t\tshowEnvVarsInLog = 0;\n'
     '\t\t};\n',
 )

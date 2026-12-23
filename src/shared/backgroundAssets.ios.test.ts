@@ -88,13 +88,24 @@ describe("buildAppConfigWithPacks on iOS", () => {
     expect(entry.model).toContain("huggingface.co");
   });
 
-  it("rewrites to /_ba-models/ once the pack is installed", async () => {
+  it("rewrites to an absolute /_ba-models/ URL once the pack is installed", async () => {
     installed.add(MODEL_ID);
     const { buildAppConfigWithPacks } = await import("@/shared/backgroundAssets");
     const config = await buildAppConfigWithPacks(prebuiltAppConfig);
     const entry = config.model_list.find((m: any) => m.model_id === MODEL_ID);
-    expect(entry.model).toBe(`/_ba-models/${MODEL_ID}/`);
-    expect(entry.model_lib).toBe(`/_ba-models/${MODEL_ID}/${MODEL_LIB}`);
+    // Build-15 device bug: WebLLM parses ModelRecord.model with `new URL()`
+    // and NO base, so a relative path ("Invalid URL" / "model cannot be
+    // parsed as URL") crashed the engine. The URL must be absolute…
+    expect(() => new URL(entry.model)).not.toThrow();
+    expect(() => new URL(entry.model_lib)).not.toThrow();
+    // …and must already contain /resolve/main/ so WebLLM's cleanModelUrl()
+    // does not append it again (the native router strips the segment).
+    expect(entry.model).toBe(
+      `${location.origin}/_ba-models/${MODEL_ID}/resolve/main/`
+    );
+    expect(entry.model_lib).toBe(
+      `${location.origin}/_ba-models/${MODEL_ID}/${MODEL_LIB}`
+    );
   });
 
   it("refreshInstalledPacks drops the stale snapshot", async () => {

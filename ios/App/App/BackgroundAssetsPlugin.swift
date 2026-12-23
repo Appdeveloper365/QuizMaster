@@ -295,13 +295,24 @@ final class BAModelRouter: Router {
         #if !targetEnvironment(simulator)
         if #available(iOS 26.0, *), path.hasPrefix(BackgroundAssetsPlugin.pathPrefix) {
             // Request: /_ba-models/<modelId>/<file>
-            // The pack stores files under models/<modelId>/<file> (the
-            // manifest's fileSelectors directory, relative to sourceRoot —
-            // verified with `ba-package evaluate`). The bare path is kept as a
+            // WebLLM's cleanModelUrl() appends "resolve/main/" to the model
+            // URL, so requests normally arrive as
+            // /_ba-models/<modelId>/resolve/main/<file> while the pack stores
+            // files under models/<modelId>/<file> (the manifest's fileSelectors
+            // directory, relative to sourceRoot — verified with `ba-package
+            // evaluate`). Try the raw path first, then the same path with the
+            // resolve/main/ segment stripped. The bare path is kept as a
             // fallback in case a future pack is laid out differently.
             let relativePath = String(path.dropFirst(BackgroundAssetsPlugin.pathPrefix.count))
             if !relativePath.isEmpty {
-                for candidate in ["models/\(relativePath)", relativePath] {
+                let resolveMain = "resolve/main/"
+                let stripped = relativePath.hasPrefix(resolveMain)
+                    ? String(relativePath.dropFirst(resolveMain.count))
+                    : relativePath
+                for candidate in [
+                    "models/\(relativePath)", relativePath,
+                    "models/\(stripped)", stripped,
+                ] {
                     if let url = try? AssetPackManager.shared.url(for: FilePath(candidate)),
                        FileManager.default.fileExists(atPath: url.path) {
                         BackgroundAssetsPlugin.trace("router: served \(candidate) from pack")

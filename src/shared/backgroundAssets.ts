@@ -104,10 +104,22 @@ export async function buildAppConfigWithPacks(prebuiltAppConfig: any): Promise<a
     if (installed.has(m.model_id)) {
       const modelLib = bundled.get(m.model_id)?.modelLib;
       if (modelLib) {
+        // ABSOLUTE URL, and it must already end in /resolve/main/:
+        //  - WebLLM parses ModelRecord.model with `new URL(model)` and NO base
+        //    (cleanModelUrl), so a relative path throws on device ("Invalid
+        //    URL" — the "model cannot be parsed as URL" crash, build 15).
+        //  - cleanModelUrl appends "resolve/main/" to any URL that doesn't
+        //    already contain one, so the engine would fetch
+        //    /_ba-models/<id>/resolve/main/<file>; the native router strips
+        //    that segment when resolving files inside the asset pack.
+        const origin =
+          typeof location !== "undefined" && location.origin
+            ? location.origin
+            : "capacitor://localhost";
         return {
           ...m,
-          model: `/_ba-models/${m.model_id}/`,
-          model_lib: `/_ba-models/${m.model_id}/${modelLib}`,
+          model: `${origin}/_ba-models/${m.model_id}/resolve/main/`,
+          model_lib: `${origin}/_ba-models/${m.model_id}/${modelLib}`,
         };
       }
       return m; // no manifest entry — keep stock HuggingFace flow
