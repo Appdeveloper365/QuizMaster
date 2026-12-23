@@ -109,6 +109,18 @@ export function useAI() {
     });
   }, []);
 
+  /** Explicitly save the key that is in the field right now: turns the
+   *  "remember" setting on (if it was off) and persists the current key to
+   *  localStorage. Powers the visible "Save key" button so users never have
+   *  to discover the checkbox to make the key stick. */
+  const saveKeyNow = useCallback(() => {
+    setSettings((current) => ({ ...current, rememberKey: true }));
+    setApiKeyState((currentKey) => {
+      saveOpenRouterKey(currentKey, true);
+      return currentKey;
+    });
+  }, []);
+
   const preload = useCallback(async (model = settings.webllmModel) => {
     if (!supportsWebGPU()) {
       const message = "WebGPU is unavailable on this device or browser. Use OpenRouter, or the offline hint bank instead.";
@@ -441,6 +453,7 @@ export function useAI() {
     apiKey,
     setApiKey,
     setRememberKey,
+    saveKeyNow,
     progress,
     preload,
     busy,

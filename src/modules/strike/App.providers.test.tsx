@@ -164,4 +164,48 @@ describe("SageStrike providers", () => {
     const settings = JSON.parse(localStorage.getItem(SETTINGS)!);
     expect(settings.rememberKey).toBe(false);
   });
+
+  it("saves the key with the visible Save key button", async () => {
+    mountStrike();
+    await settle();
+    button(/^OpenRouter$/)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await settle();
+
+    // The Save key button is visible even before any key is typed (disabled).
+    const saveButton = button(/^Save key$/);
+    expect(saveButton, "visible Save key button").toBeTruthy();
+    expect((saveButton as HTMLButtonElement).disabled).toBe(true);
+
+    // Type the key — the button becomes clickable.
+    const keyInput = document.body.querySelector(
+      'input[placeholder*="OpenRouter API key"]'
+    ) as HTMLInputElement;
+    typeInto(keyInput, TEST_KEY);
+    await settle();
+    const enabled = button(/^Save key$/) as HTMLButtonElement;
+    expect(enabled.disabled).toBe(false);
+
+    // Click it — the key is persisted and rememberKey turns on.
+    enabled.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await settle();
+    expect(localStorage.getItem(KEY)).toBe(TEST_KEY);
+    const settings = JSON.parse(localStorage.getItem(SETTINGS)!);
+    expect(settings.rememberKey).toBe(true);
+
+    // The button now confirms the key is saved and is no longer clickable.
+    const saved = button(/Key saved on this device/);
+    expect(saved, "saved-state confirmation").toBeTruthy();
+    expect((saved as HTMLButtonElement).disabled).toBe(true);
+
+    // Remount (simulated restart) — the key reloads.
+    cleanup();
+    mountStrike();
+    await settle();
+    button(/^OpenRouter$/)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await settle();
+    const reloaded = document.body.querySelector(
+      'input[placeholder*="OpenRouter API key"]'
+    ) as HTMLInputElement;
+    expect(reloaded.value).toBe(TEST_KEY);
+  });
 });

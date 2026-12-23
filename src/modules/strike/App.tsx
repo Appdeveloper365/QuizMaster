@@ -306,6 +306,15 @@ export default function App({ onBack }: AppProps) {
                   />
                   Save API key locally for future play?
                 </label>
+                <button
+                  className="mini-btn"
+                  style={{ marginTop: "8px", width: "100%", justifyContent: "center" }}
+                  disabled={!ai.apiKey.trim() || ai.settings.rememberKey}
+                  onClick={() => ai.saveKeyNow()}
+                >
+                  <Check size={14} />
+                  {ai.settings.rememberKey ? "Key saved on this device" : "Save key"}
+                </button>
                 <p className="mini-note">Key is stored on this device only and sent only to OpenRouter. Model: {ai.settings.openRouterModel}</p>
               </div>
             )}
