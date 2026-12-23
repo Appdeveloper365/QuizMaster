@@ -152,14 +152,15 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// Reverse-DNS pack id — must match scripts/package-model-assets.sh:
-    /// lowercase, non-alphanumerics -> dashes, collapse runs, trim dashes.
+    /// Asset pack id — must match scripts/package-model-assets.sh.
+    /// App Store Connect allows only letters, digits and hyphens (no dots),
+    /// so the reverse-DNS prefix is hyphen-joined.
     static func packId(for modelId: String) -> String {
         let sanitized = modelId.lowercased()
             .replacingOccurrences(of: "[^a-z0-9]", with: "-", options: .regularExpression)
             .replacingOccurrences(of: "--+", with: "-", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        return "com.appdeveloper365.quizmaster.models.\(sanitized)"
+        return "com-appdeveloper365-quizmaster-models-\(sanitized)"
     }
 
     private func recordProgress(packId: String, fraction: Double) {

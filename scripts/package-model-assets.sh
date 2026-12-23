@@ -17,7 +17,10 @@ cd "$(dirname "$0")/.."
 
 MODELS_DIR=public/models
 OUT_DIR=ba-packs
-BUNDLE_PREFIX=com.appdeveloper365.quizmaster.models
+PROJECT_DIR="$PWD"
+# App Store Connect allows only letters, digits and hyphens in asset pack IDs
+# (no dots), so the reverse-DNS prefix is hyphen-joined.
+BUNDLE_PREFIX=com-appdeveloper365-quizmaster-models
 
 # iOS-safe tiers per src/modules/forge/lib/webllm.ts (IOS_SAFE_MODEL_MB = 1000).
 IOS_SAFE_IDS=(
@@ -60,14 +63,15 @@ for id in "${IDS[@]}"; do
 
   cat > "$manifest" <<EOF
 {
-  "assetPackID": "$BUNDLE_PREFIX.$pack_id",
+  "assetPackID": "$BUNDLE_PREFIX-$pack_id",
   "downloadPolicy": {
     "onDemand": {}
   },
   "fileSelectors": [
     { "directory": "models/$id" }
   ],
-  "platforms": [ "iOS" ]
+  "platforms": [ "iOS" ],
+  "sourceRoot": "../public"
 }
 EOF
 
@@ -75,7 +79,9 @@ EOF
   xcrun ba-package evaluate "$manifest"
 
   echo "==> Packaging $id -> $OUT_DIR/$pack_id.aar"
-  xcrun ba-package package "$manifest" -o "$OUT_DIR/$pack_id.aar"
+  # ba-package resolves -o against the manifest's sourceRoot, so pass an
+  # absolute output path.
+  xcrun ba-package package "$manifest" -o "$PROJECT_DIR/$OUT_DIR/$pack_id.aar"
   ls -lh "$OUT_DIR/$pack_id.aar"
 done
 

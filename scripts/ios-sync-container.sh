@@ -26,3 +26,8 @@ ruby scripts/patch-ios-scenes.rb ios/App
 # into the Xcode target + Info.plist. Idempotent.
 cp plugins/quizmaster-background-assets/ios/Sources/BackgroundAssetsPlugin.swift ios/App/App/
 ruby scripts/patch-ba-plugin.rb ios/App
+# Manual App Store signing, scoped to the App target (CLI flags would leak
+# into the Pods targets, which reject provisioning profiles).
+if [ -n "${QM_TEAM_ID:-}" ] && [ -n "${QM_PROFILE:-}" ]; then
+  ruby scripts/patch-ios-signing.rb ios/App "$QM_TEAM_ID" "$QM_PROFILE"
+fi

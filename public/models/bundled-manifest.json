@@ -1,3 +1,20 @@
 {
-  "models": []
+  "version": 1,
+  "generatedAt": "2026-12-22T01:34:42.425Z",
+  "models": [
+    {
+      "id": "Qwen3.5-0.8B-q4f16_1-MLC",
+      "repo": "mlc-ai/Qwen3.5-0.8B-q4f16_1-MLC",
+      "modelLib": "Qwen3.5-0.8B-q4f16_1_cs1k-webgpu.wasm",
+      "fileCount": 20,
+      "sizeMB": 433
+    },
+    {
+      "id": "Qwen3-1.7B-q4f16_1-MLC",
+      "repo": "mlc-ai/Qwen3-1.7B-q4f16_1-MLC",
+      "modelLib": "Qwen3-1.7B-q4f16_1_cs1k-webgpu.wasm",
+      "fileCount": 40,
+      "sizeMB": 945
+    }
+  ]
 }
