@@ -34,9 +34,11 @@ end
 
 # ── 1b. Point the Main storyboard at QMBridgeViewController ──
 # Pack files are served same-origin (/_ba-models/) because WebLLM rejects
-# non-http(s) custom schemes. Serving them requires swapping the scheme
-# handler Capacitor installs, which needs a CAPBridgeViewController subclass
-# (QMBridgeViewController, defined in the plugin's Swift source). The scene
+# non-http(s) custom schemes. Serving them uses Capacitor's router() hook via
+# a CAPBridgeViewController subclass (QMBridgeViewController, defined in the
+# plugin's Swift source) — NOT a URL-scheme-handler swap, which WebKit forbids
+# once Capacitor has registered its own handler for the app scheme (that
+# raises NSInvalidArgumentException and crashes the app at launch). The scene
 # manifest mounts the storyboard's initial VC, so repointing its class is the
 # whole wiring. Idempotent plain-text edit — never re-serialize the XML.
 storyboard_path = File.join(APP_DIR, 'App', 'Base.lproj', 'Main.storyboard')

@@ -19,12 +19,11 @@ import BackgroundAssets
 ///
 /// Wiring: scripts/patch-ba-plugin.rb points the Main storyboard at
 /// QMBridgeViewController (a CAPBridgeViewController subclass in this file)
-/// whose router() returns a router that marks /_ba-models/ paths. Because
-/// Capacitor's asset handler resolves router results to bundle files (which
-/// pack paths are not), QMBridgeViewController additionally re-registers a
-/// chaining scheme handler on the web view configuration once the bridge
-/// exists: pack paths stream from the installed asset pack, everything else
-/// is forwarded to Capacitor's stock handler untouched.
+/// whose router() returns a router that resolves /_ba-models/ paths to the
+/// real files inside installed asset packs. Capacitor's WebViewAssetHandler
+/// then serves them like any other local file — no scheme handler is
+/// replaced (WebKit forbids that: setURLSchemeHandler throws when a handler
+/// is already registered for the scheme, which crashes the app at launch).
 @objc(BackgroundAssetsPlugin)
 public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "BackgroundAssetsPlugin"
@@ -190,74 +189,47 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
 
 // MARK: - Same-origin pack file serving
 
-/// Streams files out of locally-installed Background Assets packs for
-/// `/_ba-models/<modelId>/<path>` requests at the app origin.
-@available(iOS 26.0, *)
-enum BAModelFileServer {
-    private static let chunkSize = 1 << 20 // 1 MB
+/// Resolves `/_ba-models/<modelId>/<path>` requests to the real files inside
+/// locally-installed Background Assets packs, so Capacitor's stock
+/// WebViewAssetHandler serves them at the app origin
+/// (capacitor://localhost/_ba-models/...).
+///
+/// Why a Router and not a WKURLSchemeHandler: WKWebView allows only one URL
+/// scheme handler per scheme, and Capacitor registers its own for the app
+/// scheme during loadView(). Calling setURLSchemeHandler a second time raises
+/// NSInvalidArgumentException ("URL scheme 'capacitor' already has a registered
+/// URL scheme handler") and crashes the app at launch. CAPBridgeViewController
+/// .router() is the sanctioned extension point instead: the asset handler asks
+/// the router for a local file path per request, and AssetPackManager.url(for:)
+/// is nonisolated (synchronous), so it can be called straight from route(for:).
+final class BAModelRouter: Router {
+    // CapacitorRouter is a value type, so keep it in a `var` to forward the
+    // basePath setter (Capacitor assigns the app's asset path at load).
+    private var fallback = CapacitorRouter()
 
-    /// True when this request path should be served from an asset pack.
-    static func canHandle(_ path: String) -> Bool {
-        path.hasPrefix(BackgroundAssetsPlugin.pathPrefix)
+    var basePath: String {
+        get { fallback.basePath }
+        set { fallback.basePath = newValue }
     }
 
-    /// Write an HTTP response for the pack file at `path`
-    /// (`/_ba-models/<modelId>/<relative file>`) into the scheme task.
-    static func serve(_ url: URL, task: WKURLSchemeTask) {
-        // /_ba-models/<id>/<file>  ->  "<id>/<file>"
-        let relativePath = String(url.path.dropFirst(BackgroundAssetsPlugin.pathPrefix.count))
-        guard !relativePath.isEmpty else {
-            task.didFailWithError(error("bad-path"))
-            return
-        }
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                let fileURL = try AssetPackManager.shared.url(for: FilePath(relativePath))
-                let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
-                let length = (attributes[.size] as? Int) ?? 0
-                guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
-                    throw error("open-failed")
+    func route(for path: String) -> String {
+        if #available(iOS 26.0, *), path.hasPrefix(BackgroundAssetsPlugin.pathPrefix) {
+            // Request: /_ba-models/<modelId>/<file>
+            // The pack stores files under models/<modelId>/<file> (the
+            // manifest's fileSelectors directory, relative to sourceRoot —
+            // verified with `ba-package evaluate`). The bare path is kept as a
+            // fallback in case a future pack is laid out differently.
+            let relativePath = String(path.dropFirst(BackgroundAssetsPlugin.pathPrefix.count))
+            if !relativePath.isEmpty {
+                for candidate in ["models/\(relativePath)", relativePath] {
+                    if let url = try? AssetPackManager.shared.url(for: FilePath(candidate)),
+                       FileManager.default.fileExists(atPath: url.path) {
+                        return url.path
+                    }
                 }
-
-                let response = HTTPURLResponse(
-                    url: url,
-                    statusCode: 200,
-                    httpVersion: "HTTP/1.1",
-                    headerFields: [
-                        "Content-Type": mimeType(for: fileURL.pathExtension),
-                        "Content-Length": "\(length)",
-                        "Access-Control-Allow-Origin": "*",
-                        "Cache-Control": "public, max-age=31536000, immutable",
-                    ]
-                )!
-                DispatchQueue.main.async { task.didReceive(response) }
-
-                while !Task.isCancelled {
-                    let chunk = handle.readData(ofLength: chunkSize)
-                    if chunk.isEmpty { break }
-                    DispatchQueue.main.async { task.didReceive(chunk) }
-                }
-                try? handle.close()
-                DispatchQueue.main.async { task.didFinish() }
-            } catch {
-                let failure = error
-                DispatchQueue.main.async { task.didFailWithError(failure) }
             }
         }
-    }
-
-    private static func error(_ reason: String) -> Error {
-        NSError(domain: "BAModelFileServer", code: -1, userInfo: [NSLocalizedDescriptionKey: reason])
-    }
-
-    private static func mimeType(for ext: String) -> String {
-        switch ext.lowercased() {
-        case "json": return "application/json"
-        case "wasm": return "application/wasm"
-        case "js", "mjs": return "application/javascript"
-        default: return "application/octet-stream"
-        }
+        return fallback.route(for: path)
     }
 }
 
@@ -265,67 +237,13 @@ enum BAModelFileServer {
 /// Background Assets packs at the app origin. The Main storyboard points at
 /// this class instead of CAPBridgeViewController (scripts/patch-ba-plugin.rb).
 ///
-/// Why here: WKWebView allows one URL scheme handler per scheme and
-/// Capacitor owns the app scheme, so pack files cannot get their own scheme
-/// (and WebLLM rejects non-http(s) URLs anyway). After super.viewDidLoad()
-/// the bridge exists, so we can reach Capacitor's WebViewAssetHandler and
-/// re-register a chaining handler in front of it: /_ba-models/ paths stream
-/// from the asset pack, everything else is forwarded untouched.
-@available(iOS 26.0, *)
+/// It only overrides the open router() hook (see BAModelRouter); it must not
+/// touch the web view's URL scheme handlers, which Capacitor owns. It is NOT
+/// marked @available(iOS 26): the storyboard references it unconditionally and
+/// the deployment target is iOS 15, so the class must exist on every OS — the
+/// iOS 26 gate lives inside BAModelRouter.route(for:).
 class QMBridgeViewController: CAPBridgeViewController {
-    private var chainingInstalled = false
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        installChainingHandler()
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        // The bridge is created in loadView(), but be defensive: if the first
-        // attempt found no bridge yet, retry once the view is on screen.
-        installChainingHandler()
-    }
-
-    private func installChainingHandler() {
-        guard !chainingInstalled,
-              #available(iOS 26.0, *),
-              let webView,
-              let scheme = bridge?.config.localURL.scheme,
-              let bridgeObject = bridge as? CapacitorBridge else { return }
-        let config = webView.configuration
-        chainingInstalled = true
-        config.setURLSchemeHandler(
-            BAChainingSchemeHandler(fallback: bridgeObject.webViewAssetHandler),
-            forURLScheme: scheme
-        )
-    }
-}
-
-/// Chains pack serving in front of Capacitor's asset handler: /_ba-models/
-/// paths are streamed from Background Assets packs, everything else is
-/// forwarded untouched.
-@available(iOS 26.0, *)
-final class BAChainingSchemeHandler: NSObject, WKURLSchemeHandler {
-    private let fallback: WKURLSchemeHandler
-
-    init(fallback: WKURLSchemeHandler) {
-        self.fallback = fallback
-        super.init()
-    }
-
-    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
-        guard let url = urlSchemeTask.request.url,
-              BAModelFileServer.canHandle(url.path) else {
-            fallback.webView(webView, start: urlSchemeTask)
-            return
-        }
-        BAModelFileServer.serve(url, task: urlSchemeTask)
-    }
-
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
-        if urlSchemeTask.request.url?.path.hasPrefix(BackgroundAssetsPlugin.pathPrefix) != true {
-            fallback.webView(webView, stop: urlSchemeTask)
-        }
+    override func router() -> Router {
+        return BAModelRouter()
     }
 }
