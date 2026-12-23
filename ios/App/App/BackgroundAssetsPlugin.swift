@@ -305,14 +305,16 @@ final class BAModelRouter: Router {
             // fallback in case a future pack is laid out differently.
             let relativePath = String(path.dropFirst(BackgroundAssetsPlugin.pathPrefix.count))
             if !relativePath.isEmpty {
-                let resolveMain = "resolve/main/"
-                let stripped = relativePath.hasPrefix(resolveMain)
-                    ? String(relativePath.dropFirst(resolveMain.count))
-                    : relativePath
-                for candidate in [
-                    "models/\(relativePath)", relativePath,
-                    "models/\(stripped)", stripped,
-                ] {
+                // relativePath is "<modelId>/resolve/main/<file>" (because
+                // WebLLM's cleanModelUrl() keeps/appends "/resolve/main/"
+                // after the model id). Strip that segment so it matches the
+                // pack layout "models/<modelId>/<file>".
+                let stripped = relativePath.replacingOccurrences(of: "/resolve/main/", with: "/")
+                var candidates = ["models/\(stripped)", stripped]
+                if stripped != relativePath {
+                    candidates.append(contentsOf: ["models/\(relativePath)", relativePath])
+                }
+                for candidate in candidates {
                     if let url = try? AssetPackManager.shared.url(for: FilePath(candidate)),
                        FileManager.default.fileExists(atPath: url.path) {
                         BackgroundAssetsPlugin.trace("router: served \(candidate) from pack")
