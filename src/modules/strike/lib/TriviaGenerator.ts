@@ -1,4 +1,6 @@
-import { AVAILABLE_MODELS, AIModel, DEFAULT_MODEL_ID } from "./modelConfig";
+import { AVAILABLE_MODELS, AIModel, getDefaultModelId, isWebLLMModelSafeOnPlatform, IOS_SAFE_MODEL_MB } from "./modelConfig";
+// Model sizes for the iOS safety gate (same JSON the model picker uses).
+import localAIModelsData from "./localAIModels.json";
 import { TriviaCache, QuestionEntry } from "./triviaCache";
 
 interface GeneratedQuestion extends QuestionEntry {
@@ -29,7 +31,7 @@ export class TriviaGenerator {
 
   constructor(cache?: TriviaCache, options?: { apiKey?: string }) {
     this.cache = cache || new TriviaCache();
-    this.currentModel = AVAILABLE_MODELS.find(m => m.id === DEFAULT_MODEL_ID) || AVAILABLE_MODELS[0];
+    this.currentModel = AVAILABLE_MODELS.find(m => m.id === getDefaultModelId()) || AVAILABLE_MODELS[0];
     this.apiKey = options?.apiKey;
   }
 
@@ -102,6 +104,20 @@ export class TriviaGenerator {
 
     // Generate question using AI, falling back to a clearly-labelled mock
     // question when the provider is unavailable (offline, missing key, etc.)
+    // On iOS, an oversize WebLLM model would get the whole page killed by the
+    // OS, so refuse it up front and fall back instead.
+    if (
+      model.provider === "WebLLM" &&
+      !isWebLLMModelSafeOnPlatform(
+        model.webllmModelId || model.id,
+        model.sizeMB ?? (localAIModelsData.models as any[]).find((m: any) => m.id === (model.webllmModelId || model.id))?.sizeMB
+      )
+    ) {
+      throw new Error(
+        `Model "${model.id}" is too large for iOS (limit ${IOS_SAFE_MODEL_MB} MB) — ` +
+        `pick a smaller on-device model or a cloud model.`
+      );
+    }
     let answer: string;
     try {
       if (model.provider === "WebLLM") {

@@ -2,10 +2,12 @@ import { useState, useEffect } from "react";
 import { ModelSelector, CSS as modelSelectorCSS } from "./ModelSelector";
 import { QuestionDownload, CSS as questionDownloadCSS } from "./QuestionDownload";
 import { TriviaGenerator } from "./TriviaGenerator";
-import { DEFAULT_MODEL_ID } from "./modelConfig";
+import { getDefaultModelId } from "./modelConfig";
 
 export function TriviaApp() {
-  const [selectedModelId, setSelectedModelId] = useState<string>(DEFAULT_MODEL_ID);
+  // Platform-aware default: the 4B on-device model is unsafe on iOS
+  // (the OS kills the page mid-load), so iOS starts on a cloud model.
+  const [selectedModelId, setSelectedModelId] = useState<string>(getDefaultModelId());
   const [generator, setGenerator] = useState<TriviaGenerator>(() => new TriviaGenerator());
   const [subject, setSubject] = useState("General Knowledge");
   const [difficulty, setDifficulty] = useState<"easy" | "medium" | "hard">("medium");

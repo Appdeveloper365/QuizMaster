@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AVAILABLE_MODELS } from "./modelConfig";
+import { AVAILABLE_MODELS, isWebLLMModelSafeOnPlatform } from "./modelConfig";
 // Single source of truth for on-device models (Gemma, Llama, Qwen, Phi families).
 // Keep this JSON in sync with demo-local-ai.html and LOCAL_AI_MODELS.md.
 import localAIModelsData from "./localAIModels.json";
@@ -13,6 +13,8 @@ export interface ModelOption {
   tier: string;
   blurb: string;
   online: boolean;
+  /** False when the model would get the page killed by the OS (oversize on iOS). */
+  supported?: boolean;
 }
 
 // Cloud models from modelConfig.ts
@@ -22,7 +24,8 @@ const CLOUD_OPTIONS: ModelOption[] = AVAILABLE_MODELS.map(m => ({
   family: m.provider,
   tier: m.isOnline ? "cloud" : "on-device",
   blurb: m.description,
-  online: m.isOnline
+  online: m.isOnline,
+  supported: m.isOnline || isWebLLMModelSafeOnPlatform(m.webllmModelId || m.id, m.sizeMB)
 }));
 
 // On-device MLC models from localAIModels.json. WebLLM accepts these ids
@@ -34,7 +37,8 @@ const LOCAL_OPTIONS: ModelOption[] = (localAIModelsData.models as any[]).map(m =
   sizeMB: m.sizeMB || 0,
   tier: m.tier || "primary",
   blurb: m.blurb || "",
-  online: false
+  online: false,
+  supported: isWebLLMModelSafeOnPlatform(m.id, m.sizeMB)
 }));
 
 // Cloud models first (so the default selection is visible at the top),
@@ -151,6 +155,18 @@ export const CSS = `
   background: #555;
   color: #aaa;
 }
+.model-item.unsupported {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.model-item.unsupported:hover {
+  background: transparent;
+}
+.unsupported-note {
+  font-size: 0.75rem;
+  color: #ff9800;
+  margin-top: 0.25rem;
+}
 .download-status {
   font-size: 0.75rem;
   margin-top: 0.25rem;
@@ -199,8 +215,9 @@ export function ModelSelector({ selectedModel, onSelectModel }: ModelSelectorPro
             {models.map((model) => (
               <div
                 key={model.id}
-                className={`model-item ${model.id === selectedModel ? "selected" : ""}`}
+                className={`model-item ${model.id === selectedModel ? "selected" : ""} ${model.supported === false ? "unsupported" : ""}`}
                 onClick={() => {
+                  if (model.supported === false) return;
                   onSelectModel(model.id);
                   setIsExpanded(false);
                 }}
@@ -213,6 +230,9 @@ export function ModelSelector({ selectedModel, onSelectModel }: ModelSelectorPro
                   <span className="model-size">{model.online ? "cloud" : `${model.sizeMB} MB`}</span>
                 </div>
                 <div className="model-blurb">{model.blurb}</div>
+                {model.supported === false && (
+                  <div className="unsupported-note">Too large for iOS — use a cloud model instead</div>
+                )}
               </div>
             ))}
           </div>
