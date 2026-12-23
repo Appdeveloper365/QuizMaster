@@ -47,6 +47,8 @@ export function loadAISettings(): AISettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_AI_SETTINGS;
     const saved = { ...DEFAULT_AI_SETTINGS, ...JSON.parse(raw) } as AISettings;
+    // Puter was removed as a provider — migrate any saved selection.
+    if (saved.provider === "puter") saved.provider = DEFAULT_AI_SETTINGS.provider;
     // A saved model from another platform (e.g. the 4B default persisted by
     // a desktop visit) can exceed the iOS memory ceiling — snap back to the
     // platform default unless the user explicitly customized the model.

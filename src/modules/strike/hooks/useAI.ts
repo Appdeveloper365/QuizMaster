@@ -105,6 +105,17 @@ export function useAI() {
     saveOpenRouterKey(key, remember);
   }, [settings.rememberKey]);
 
+  /** Toggle "save API key locally for future play": persists the setting and
+   *  immediately moves the current key between localStorage (remembered) and
+   *  sessionStorage (this session only). */
+  const setRememberKey = useCallback((remember: boolean) => {
+    setSettings((current) => ({ ...current, rememberKey: remember }));
+    setApiKeyState((currentKey) => {
+      saveOpenRouterKey(currentKey, remember);
+      return currentKey;
+    });
+  }, []);
+
   const refreshPuter = useCallback(async () => {
     try { setPuterUser(await getPuterUser()); } catch { setPuterUser(null); }
     setPuterChecked(true);
@@ -479,6 +490,7 @@ export function useAI() {
     updateSettings,
     apiKey,
     setApiKey,
+    setRememberKey,
     progress,
     preload,
     busy,

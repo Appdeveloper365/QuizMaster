@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Check, Cloud, Cpu, Eye, EyeOff, Home, KeyRound, LoaderCircle, LogOut, Play, RotateCcw, UserRound, X } from "lucide-react";
+import { Bot, Check, Cloud, Cpu, Eye, EyeOff, Home, KeyRound, LoaderCircle, Play, RotateCcw, X } from "lucide-react";
 import "./index.css";
 import { advanceSession, applyAnswer, createCustomSession, currentQuestion } from "./game/engine";
 import { useAI } from "./hooks/useAI";
@@ -9,7 +9,6 @@ import type { AIProvider, Difficulty, GameSession } from "./types";
 
 const PROVIDERS: { id: AIProvider; label: string; icon: typeof Cpu }[] = [
   { id: "webllm", label: "WebLLM", icon: Cpu },
-  { id: "puter", label: "Puter", icon: UserRound },
   { id: "openrouter", label: "OpenRouter", icon: Cloud },
 ];
 
@@ -262,7 +261,7 @@ export default function App({ onBack }: AppProps) {
                 ) : ai.progress.status === "loading" ? (
                   <p className="mini-note"><LoaderCircle size={13} className="animate-spin inline" /> Downloading & caching model… {Math.round(ai.progress.progress * 100)}%</p>
                 ) : ai.progress.status === "unsupported" ? (
-                  <p className="mini-note">WebGPU unavailable here — use Puter or OpenRouter instead.</p>
+                  <p className="mini-note">WebGPU unavailable here — use OpenRouter instead.</p>
                 ) : (
                   <button className="mini-btn" onClick={() => void ai.preload(ai.settings.webllmModel).catch(() => undefined)}>Load WebLLM model</button>
                 )}
@@ -287,16 +286,6 @@ export default function App({ onBack }: AppProps) {
               </div>
             )}
 
-            {provider === "puter" && (
-              <div className="mini-prov-panel">
-                {ai.puterUser ? (
-                  <p className="mini-ok">Signed in as {ai.puterUser} <button className="mini-link" onClick={() => void ai.signOut()}><LogOut size={12} /> Sign out</button></p>
-                ) : (
-                  <button className="mini-btn" onClick={() => void ai.signIn().catch(() => undefined)}>Sign in with Puter</button>
-                )}
-              </div>
-            )}
-
             {provider === "openrouter" && (
               <div className="mini-prov-panel">
                 <div className="mini-keyfield">
@@ -309,13 +298,21 @@ export default function App({ onBack }: AppProps) {
                   />
                   <button onClick={() => setShowKey((v) => !v)} aria-label="Toggle key visibility">{showKey ? <EyeOff size={14} /> : <Eye size={14} />}</button>
                 </div>
-                <p className="mini-note">Key is sent only to OpenRouter. Model: {ai.settings.openRouterModel}</p>
+                <label className="mini-remember" style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", color: "#94a3b8", marginTop: "8px" }}>
+                  <input
+                    type="checkbox"
+                    checked={ai.settings.rememberKey}
+                    onChange={(event) => ai.setRememberKey(event.target.checked)}
+                  />
+                  Save API key locally for future play?
+                </label>
+                <p className="mini-note">Key is stored on this device only and sent only to OpenRouter. Model: {ai.settings.openRouterModel}</p>
               </div>
             )}
 
             {error && <p className="mini-error">{error}</p>}
 
-            <button className="mini-generate" disabled={!valid || busy || (provider === "puter" && !ai.puterUser) || (provider === "openrouter" && !ai.apiKey.trim())} onClick={() => void generate()}>
+            <button className="mini-generate" disabled={!valid || busy || (provider === "openrouter" && !ai.apiKey.trim())} onClick={() => void generate()}>
               {busy ? <LoaderCircle size={17} className="animate-spin" /> : <Play size={16} fill="currentColor" />}
               {busy ? ai.generationStage || "Generating…" : lost ? "Start again" : "Generate question"}
             </button>

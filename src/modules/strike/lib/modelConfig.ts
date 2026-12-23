@@ -115,16 +115,6 @@ export const AVAILABLE_MODELS: AIModel[] = [
     maxTokens: 4096,
     temperature: 0.7,
     apiModelId: "qwen/qwen3.5-9b"
-  },
-  {
-    id: "puter-qwen-3-5-4b",
-    name: "Qwen 3.5 4B (Puter)",
-    provider: "Puter",
-    description: "Puter cloud AI",
-    isOnline: true,
-    maxTokens: 4096,
-    temperature: 0.7,
-    apiModelId: "qwen/qwen3.5-4b"
   }
 ];
 
