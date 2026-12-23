@@ -31,6 +31,7 @@ import {
 import { loadAISettings, loadAskedPrompts, loadOpenRouterKey, loadSubjectFacts, recordPrompt, recordQuestionFact, saveAISettings, saveOpenRouterKey, loadQuestionHistory, saveQuestionHistory } from "../lib/storage";
 import { QUESTION_ASPECTS, factKeyForQuestion } from "../lib/quizGeneration";
 import { findSemanticDuplicateNonBlocking } from "@/shared/embeddings";
+import { BackgroundAssets } from "@/shared/backgroundAssets";
 import type { AIProgress, AIProvider, AISettings, Difficulty, HintResult, Question, QuestionHistoryItem } from "../types";
 
 interface NetworkInformation { saveData?: boolean; effectiveType?: string; }
@@ -56,6 +57,38 @@ export function useAI() {
   const loadingRef = useRef(false);
 
   useEffect(() => { saveAISettings(settings); }, [settings]);
+
+  // Surface Apple Background Assets pack download progress (iOS 26+): the
+  // native plugin streams fractions per model; relay them into the progress
+  // text so the UI shows real pack-download percentages instead of sitting
+  // on "Downloading & caching model… 0%".
+  useEffect(() => {
+    let remove: (() => void) | undefined;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { available } = await BackgroundAssets.isAvailable();
+        if (!available || cancelled) return;
+        const listener = await BackgroundAssets.addListener("downloadProgress", (data) => {
+          if (data.modelId !== loadAISettings().webllmModel) return;
+          setProgress((prev) =>
+            prev.model === data.modelId && prev.status !== "ready" && prev.status !== "error"
+              ? {
+                  ...prev,
+                  progress: data.error ? 0 : data.progress,
+                  text: data.error
+                    ? `Model pack download failed: ${data.error}`
+                    : `Downloading model pack via Background Assets… ${Math.round(data.progress * 100)}%`,
+                }
+              : prev
+          );
+        });
+        if (cancelled) void listener.remove();
+        else remove = () => void listener.remove();
+      } catch { /* plugin missing — progress stays on the generic text */ }
+    })();
+    return () => { cancelled = true; remove?.(); };
+  }, []);
 
   const updateSettings = useCallback((patch: Partial<AISettings>) => {
     setSettings((current) => ({ ...current, ...patch, ...(patch.webllmModel ? { modelCustomized: true } : {}) }));
