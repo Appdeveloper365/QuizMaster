@@ -18,8 +18,8 @@ export const WEBLLM_MODELS = [
 // (Qwen3.5 9B needs ~5 GB of GPU memory; 0.8B/2B are too weak for grounded
 // quiz generation). On iOS the 4B build exceeds the WKWebView memory ceiling
 // (the OS kills the page mid-load), so iOS uses the 1.7B model instead —
-// delivered as an App Store Background Assets pack that loads from
-// ba-models:// with no HuggingFace dependency.
+// delivered as an App Store Background Assets pack that loads from the
+// same-origin /_ba-models/ path with no HuggingFace dependency.
 export const WEBLLM_FAST_MODEL = isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "Qwen3.5-4B-q4f16_1-MLC";
 
 export const OPENROUTER_MODELS = [
@@ -181,7 +181,8 @@ async function createEngineWithBackend(
     }
   }
   // Bundled models resolve to local /models/ paths; installed Background
-  // Assets packs resolve to ba-models:// (no HuggingFace dependency);
+  // Assets packs resolve to same-origin /_ba-models/ paths (no HuggingFace
+  // dependency; WebLLM rejects non-http(s) custom schemes).
   // everything else keeps the stock HuggingFace flow.
   const appConfig = { ...(await buildAppConfigWithPacks(prebuiltAppConfig)), cacheBackend };
   if (engine) {
@@ -204,8 +205,9 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
   if (!supportsWebGPU()) throw new Error("WebGPU is unavailable on this device or browser. Use Puter, OpenRouter, or the offline hint bank instead.");
   // iOS: make sure the model's Background Assets pack is installed before the
   // engine tries to load it. When the pack is present the engine reads weights
-  // from ba-models:// (via buildAppConfigWithPacks) — no HuggingFace fetch at
-  // all, so the model works even if HuggingFace changes or disappears.
+  // from the same-origin /_ba-models/ path (via buildAppConfigWithPacks) —
+  // no HuggingFace fetch at all, so the model works even if HuggingFace
+  // changes or disappears.
   if (isIOSPlatform()) {
     for (const model of wanted) {
       if (!(await isBundledModel(model)) && !(await isPackInstalled(model))) {

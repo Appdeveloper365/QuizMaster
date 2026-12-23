@@ -32,6 +32,31 @@ else
   puts "patch-ba-plugin: #{SWIFT_NAME} already in App target"
 end
 
+# ── 1b. Point the Main storyboard at QMBridgeViewController ──
+# Pack files are served same-origin (/_ba-models/) because WebLLM rejects
+# non-http(s) custom schemes. Serving them requires swapping the scheme
+# handler Capacitor installs, which needs a CAPBridgeViewController subclass
+# (QMBridgeViewController, defined in the plugin's Swift source). The scene
+# manifest mounts the storyboard's initial VC, so repointing its class is the
+# whole wiring. Idempotent plain-text edit — never re-serialize the XML.
+storyboard_path = File.join(APP_DIR, 'App', 'Base.lproj', 'Main.storyboard')
+if File.exist?(storyboard_path)
+  sb = File.read(storyboard_path)
+  if sb.include?('customClass="QMBridgeViewController"')
+    puts 'patch-ba-plugin: storyboard already points at QMBridgeViewController'
+  elsif sb.include?('customClass="CAPBridgeViewController"')
+    patched = sb.sub('customClass="CAPBridgeViewController"', 'customClass="QMBridgeViewController"')
+    # The VC lives in the App module, not the Capacitor module.
+    patched = patched.sub('customModule="Capacitor"', 'customModule="$(PRODUCT_MODULE_NAME)"')
+    File.write(storyboard_path, patched)
+    puts 'patch-ba-plugin: storyboard now uses QMBridgeViewController'
+  else
+    puts 'patch-ba-plugin: WARNING — storyboard has no CAPBridgeViewController to repoint'
+  end
+else
+  puts 'patch-ba-plugin: WARNING — Main.storyboard not found'
+end
+
 # ── 2. Info.plist: managed asset pack keys ──
 # Plain string insertion — REXML/CFPropertyList re-serialization mangles the
 # whitespace of every key/value in this plist.

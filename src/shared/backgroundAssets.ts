@@ -4,14 +4,14 @@
  * scripts/package-model-assets.sh + BACKGROUND-ASSETS.md) instead of living
  * in the app binary. The native plugin (plugins/quizmaster-background-assets)
  * downloads packs via AssetPackManager and serves their files to the WebView
- * through a `ba-models://localhost/...` custom URL scheme.
+ * through same-origin `/_ba-models/...` URLs served by the native plugin.
  *
  * This module:
  *  - registers the native plugin (with a no-op web fallback so browser and
  *    Android builds are unaffected),
  *  - reports which model packs are installed locally,
  *  - rewrites the WebLLM app config so installed packs load from
- *    ba-models:// instead of HuggingFace.
+ *    same-origin /_ba-models/ URLs instead of HuggingFace.
  *
  * Everything degrades gracefully: no plugin (web/Android), iOS < 26, or a
  * missing bundled-manifest.json all fall back to the stock download flow.
@@ -80,9 +80,11 @@ export async function isPackInstalled(id: string): Promise<boolean> {
 /**
  * Merge Background-Assets-installed packs into the WebLLM app config.
  * Runs on top of buildAppConfig (bundled-in-binary models); for each
- * installed pack the model + runtime wasm URLs are rewritten to the local
- * ba-models:// scheme so the engine reads from the asset pack instead of
- * downloading from HuggingFace.
+ * installed pack the model + runtime wasm URLs are rewritten to the
+ * same-origin /_ba-models/ path so the engine reads from the asset pack
+ * instead of downloading from HuggingFace. Same-origin matters: WebLLM's
+ * fetch layer rejects non-http(s) schemes ("request URL is not http/https"),
+ * so a custom scheme cannot be used.
  *
  * Requires public/models/bundled-manifest.json (written by fetch-model.mjs,
  * same prerequisite as packaging the .aar) to know the runtime wasm file
@@ -99,8 +101,8 @@ export async function buildAppConfigWithPacks(prebuiltAppConfig: any): Promise<a
     if (!modelLib) return m; // no manifest entry — keep stock HuggingFace flow
     return {
       ...m,
-      model: `ba-models://localhost/models/${m.model_id}/`,
-      model_lib: `ba-models://localhost/models/${m.model_id}/${modelLib}`,
+      model: `/_ba-models/${m.model_id}/`,
+      model_lib: `/_ba-models/${m.model_id}/${modelLib}`,
     };
   });
   return { ...config, model_list: modelList };

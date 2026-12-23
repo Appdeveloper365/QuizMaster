@@ -41,7 +41,7 @@ export function isIOSPlatform(): boolean {
  * SageStrike's single on-device model. On iOS the 4B build exceeds the
  * WKWebView memory ceiling (the OS kills the page mid-load), so iOS uses
  * Qwen3-1.7B — which ships as an App Store Background Assets pack and
- * loads from ba-models:// without ever touching HuggingFace.
+ * loads from the same-origin /_ba-models/ path without ever touching HuggingFace.
  */
 export const STRIKE_DEFAULT_MODEL_ID = "Qwen3.5-4B-q4f16_1-MLC";
 export const STRIKE_IOS_MODEL_ID = "Qwen3-1.7B-q4f16_1-MLC";

@@ -459,7 +459,7 @@ class WebLLMManager {
     if (!CreateMLCEngine) throw new Error("WebLLM engine failed to load.");
 
     // Bundled models resolve to local /models/ paths; iOS packs installed via
-    // Apple Background Assets resolve to ba-models:// URLs; everything else
+    // Apple Background Assets resolve to same-origin /_ba-models/ paths; everything else
     // keeps the stock HuggingFace flow (falls back gracefully).
     const appConfig = await buildAppConfigWithPacks(lib.prebuiltAppConfig);
 
