@@ -279,7 +279,7 @@ Requirements:
         initProgressCallback: (report: { progress: number; text: string }) => {
           console.info(`[WebLLM] ${(report.progress * 100).toFixed(0)}% — ${report.text}`);
         }
-      }, [{ context_window_size: 8192, sliding_window_size: -1 }]);
+      }, [{ context_window_size: 4096, sliding_window_size: -1 }]);
     }
 
     const completion = await this.webllmEngine.chat.completions.create({

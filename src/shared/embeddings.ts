@@ -41,12 +41,25 @@ let loadPromise: Promise<EngineLike | null> | null = null;
 const vectorCache = new Map<string, number[]>();
 const VECTOR_CACHE_LIMIT = 500;
 
+/** True on iOS/iPadOS, where a second WebGPU engine is too risky. */
+function isIOSLike(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && "ontouchend" in document);
+}
+
 /** Create (or reuse) the embedding engine. Returns null when unavailable. */
 async function getEmbeddingEngine(): Promise<EngineLike | null> {
   if (engine) return engine;
   if (loadPromise) return loadPromise;
   loadPromise = (async () => {
     try {
+      // On iOS a second WebGPU engine (even this ~40 MB one) competes with
+      // the resident Qwen model for the same GPU-process memory and was part
+      // of the "blacks out after model download" crash. Semantic checks are
+      // best-effort, so skip them entirely on iOS and let the lexical checks
+      // stay in charge.
+      if (isIOSLike()) return null;
       if (typeof navigator === "undefined" || !("gpu" in navigator)) return null;
       const { CreateMLCEngine, prebuiltAppConfig } = await import("@mlc-ai/web-llm");
       const { buildAppConfig } = await import("@/shared/bundled");

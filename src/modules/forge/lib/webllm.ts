@@ -110,13 +110,15 @@ type Listener = () => void;
 
 /**
  * Cap the KV cache WebLLM allocates at engine load. By default WebLLM sizes
- * the paged KV cache to the model's FULL context window (32K tokens for
- * Qwen3-1.7B ≈ 3.6 GB of GPU memory), which makes WebKit's GPU process die
- * mid-load on iOS — the app then drops back to the home screen right after
- * the model finishes downloading. 8K tokens keeps the cache under ~1 GB;
- * an over-long prompt throws a catchable error instead of crashing the GPU.
+ * the paged KV cache to the model's FULL context window (Qwen3-1.7B's config
+ * asks for 40K tokens ≈ 4.6 GB of GPU memory), which makes WebKit's GPU
+ * process die mid-load on iOS — the app then drops back to the home screen
+ * right after the model finishes downloading. 4K tokens keeps the cache at
+ * ~460 MB, which fits the iPhone's WebKit memory ceiling on top of the
+ * ~1.8 GB of model weights; an over-long prompt throws a catchable error
+ * instead of crashing the GPU.
  */
-const MOBILE_CHAT_OPTS = { context_window_size: 8192, sliding_window_size: -1 } as const;
+const MOBILE_CHAT_OPTS = { context_window_size: 4096, sliding_window_size: -1 } as const;
 
 class WebLLMManager {
   states = new Map<string, ModelState>();
