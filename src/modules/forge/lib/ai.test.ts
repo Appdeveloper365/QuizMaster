@@ -64,11 +64,6 @@ beforeEach(() => {
   clearQuestionHistory();
 
   vi.doMock("./webllm", () => ({ webllm: webllmMock, __esModule: true }));
-  vi.doMock("./puter", () => ({
-    isSignedIn: () => false,
-    puterChat: vi.fn(),
-    __esModule: true,
-  }));
   vi.doMock("./openrouter", () => ({
     openRouterChat: vi.fn(async () => ""),
     __esModule: true,

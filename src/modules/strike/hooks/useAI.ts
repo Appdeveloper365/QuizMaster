@@ -1,18 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   askOpenRouter,
-  askPuter,
   askWebLLM,
   generateOneWithOpenRouter,
-  generateOneWithPuter,
   generateOneWithWebLLM,
   getErrorMessage,
-  getPuterUser,
   isWebLLMCached,
   loadWebLLM,
   webLLMReady,
-  signInToPuter,
-  signOutOfPuter,
   supportsWebGPU,
   WEBLLM_MODELS,
 } from "../lib/ai";
@@ -50,8 +45,6 @@ export function useAI() {
   const [busy, setBusy] = useState(false);
   const [generationStage, setGenerationStage] = useState("");
   const [testing, setTesting] = useState(false);
-  const [puterUser, setPuterUser] = useState<string | null>(null);
-  const [puterChecked, setPuterChecked] = useState(false);
   const [error, setError] = useState("");
   const [generationType, setGenerationType] = useState<GenerationType>("new");
   const loadingRef = useRef(false);
@@ -116,14 +109,9 @@ export function useAI() {
     });
   }, []);
 
-  const refreshPuter = useCallback(async () => {
-    try { setPuterUser(await getPuterUser()); } catch { setPuterUser(null); }
-    setPuterChecked(true);
-  }, []);
-
   const preload = useCallback(async (model = settings.webllmModel) => {
     if (!supportsWebGPU()) {
-      const message = "WebGPU is unavailable on this device or browser. Use Puter, OpenRouter, or the offline hint bank instead.";
+      const message = "WebGPU is unavailable on this device or browser. Use OpenRouter, or the offline hint bank instead.";
       setProgress({ status: "unsupported", progress: 0, text: message, model });
       throw new Error(message);
     }
@@ -149,7 +137,6 @@ export function useAI() {
   useEffect(() => {
     let active = true;
     void (async () => {
-      void refreshPuter();
       if (!settings.autoPreload || !supportsWebGPU()) return;
       const connection = (navigator as Navigator & { connection?: NetworkInformation }).connection;
       if (connection?.saveData) {
@@ -163,25 +150,6 @@ export function useAI() {
       if (active) void preload(settings.webllmModel).catch(() => undefined);
     })();
     return () => { active = false; };
-  }, []);
-
-  const signIn = useCallback(async () => {
-    setError("");
-    try {
-      const user = await signInToPuter();
-      setPuterUser(user);
-      setPuterChecked(true);
-      return user;
-    } catch (caught) {
-      const message = getErrorMessage(caught, "Puter sign-in was not completed.");
-      setError(message);
-      throw new Error(message);
-    }
-  }, []);
-
-  const signOut = useCallback(async () => {
-    await signOutOfPuter();
-    setPuterUser(null);
   }, []);
 
   const testConnection = useCallback(async () => {
@@ -212,10 +180,6 @@ export function useAI() {
         if (progress.model !== settings.webllmModel || progress.status !== "ready") await preload(settings.webllmModel);
         const text = await askWebLLM(settings.webllmModel, question);
         return { text, source: WEBLLM_MODELS.find((item) => item.id === settings.webllmModel)?.name ?? "WebLLM", isAI: true };
-      }
-      if (provider === "puter") {
-        const text = await askPuter(question);
-        return { text, source: "Puter · GPT-5.4 Nano", isAI: true };
       }
       const text = await askOpenRouter(apiKey, settings.openRouterModel, question);
       return { text, source: `OpenRouter · ${settings.openRouterModel.split("/").pop()}`, isAI: true };
@@ -298,7 +262,7 @@ export function useAI() {
       }
     }
 
-    // Non-WebLLM providers (Puter, OpenRouter, offline) — direct generation.
+    // Non-WebLLM providers (OpenRouter, offline) — direct generation.
     setBusy(true);
     setError("");
     setGenerationStage("Consulting curated sources (encyclopedia, dictionaries, atlas)…");
@@ -327,25 +291,6 @@ export function useAI() {
         avoidFactKeys,
       };
 
-      if (settings.provider === "puter") {
-        const generated = await generateOneWithPuter(subject, difficulty, research, exclude, shift, false, steer);
-        // Semantic dedup (best-effort): reject paraphrase-level repeats the
-        // lexical checks cannot see, then retry once with a fresh angle.
-        // Non-blocking: never waits for the embedding model to load.
-        if (await findSemanticDuplicateNonBlocking(generated.prompt, exclude.slice(-12))) {
-          const retry = await generateOneWithPuter(subject, difficulty, research, exclude, shift + 1, false, { ...steer, answerHint: (shift + 1) % 4 });
-          recordPrompt(retry.prompt);
-          const retryFactKey = factKeyForQuestion(subject, retry.options[retry.answer]);
-          retry.factKey = retryFactKey;
-          recordQuestionFact(subject, retryFactKey);
-          return retry;
-        }
-        recordPrompt(generated.prompt);
-        const factKey = factKeyForQuestion(subject, generated.options[generated.answer]);
-        generated.factKey = factKey;
-        recordQuestionFact(subject, factKey);
-        return generated;
-      }
       const generated = await generateOneWithOpenRouter(apiKey, settings.openRouterModel, subject, difficulty, research, exclude, shift, false, steer);
       if (await findSemanticDuplicateNonBlocking(generated.prompt, exclude.slice(-12))) {
         const retry = await generateOneWithOpenRouter(apiKey, settings.openRouterModel, subject, difficulty, research, exclude, shift + 1, false, { ...steer, answerHint: (shift + 1) % 4 });
@@ -424,8 +369,6 @@ export function useAI() {
           false,
           steer,
         );
-      } else if (settings.provider === "puter") {
-        generated = await generateOneWithPuter(subject, difficulty, research, exclude, shift, false, steer);
       } else {
         generated = await generateOneWithOpenRouter(apiKey, settings.openRouterModel, subject, difficulty, research, exclude, shift, false, steer);
       }
@@ -500,11 +443,6 @@ export function useAI() {
     testing,
     error,
     setError,
-    puterUser,
-    puterChecked,
-    signIn,
-    signOut,
-    refreshPuter,
     testConnection,
     getHint,
     generateSingleQuestion,

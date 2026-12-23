@@ -1,12 +1,14 @@
 /**
  * E2E tests for the SageStrike provider picker and the OpenRouter key
- * "save for future play" flow (build 18 requests):
- *  1. The Puter option is gone from the provider picker.
+ * "save for future play" flow:
+ *  1. The picker offers only WebLLM and OpenRouter — no removed cloud
+ *     provider is rendered anywhere.
  *  2. The OpenRouter panel offers the disclaimer checkbox "Save API key
  *     locally for future play?" and checking it actually persists the key
  *     in localStorage (survives an app restart / remount).
  *  3. Unchecking it removes the key from localStorage (kept for the session).
- *  4. A provider saved as "puter" by an older build migrates to the default.
+ *  4. A provider value saved by an older build that no longer exists
+ *     migrates to the default.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createElement } from "react";
@@ -60,27 +62,29 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("SageStrike providers (build 18)", () => {
-  it("does not offer the Puter option", async () => {
+describe("SageStrike providers", () => {
+  it("offers only WebLLM and OpenRouter", async () => {
     mountStrike();
     await settle();
-    expect(button(/^Puter$/)).toBeUndefined();
-    expect(document.body.textContent).not.toContain("Puter");
     // The remaining providers are still there.
     expect(button(/^WebLLM$/)).toBeTruthy();
     expect(button(/^OpenRouter$/)).toBeTruthy();
+    // No sign-in provider from a removed cloud service is rendered.
+    expect([...document.body.querySelectorAll("button")].some((b) =>
+      /sign in/i.test((b.textContent ?? "").trim())
+    )).toBe(false);
   });
 
-  it("migrates a saved 'puter' provider selection to the default", async () => {
+  it("migrates an obsolete saved provider selection to the default", async () => {
     localStorage.setItem(
       SETTINGS,
-      JSON.stringify({ provider: "puter", webllmModel: "Qwen3-1.7B-q4f16_1-MLC" })
+      JSON.stringify({ provider: "obsolete-cloud", webllmModel: "Qwen3-1.7B-q4f16_1-MLC" })
     );
     mountStrike();
     await settle();
-    // No provider panel for puter, and WebLLM is the active one.
-    expect(button(/^Puter$/)).toBeUndefined();
-    expect(document.body.textContent).not.toContain("Sign in with Puter");
+    // WebLLM is the active provider after the migration.
+    expect(button(/^WebLLM$/)).toBeTruthy();
+    expect(button(/^OpenRouter$/)).toBeTruthy();
   });
 
   it("saves the OpenRouter key when the disclaimer checkbox is checked, and reloads it", async () => {

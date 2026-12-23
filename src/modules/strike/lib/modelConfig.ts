@@ -1,5 +1,5 @@
 // AI Model Configuration for QuizMaster
-// Supports multiple providers: WebLLM (on-device), OpenRouter, Puter
+// Supports multiple providers: WebLLM (on-device), OpenRouter
 
 /**
  * iOS/iPadOS WKWebView enforces a hard per-tab memory ceiling and silently
@@ -19,7 +19,7 @@ export interface AIModel {
   temperature?: number;
   /** WebLLM model id (MLC build) — only used when provider === "WebLLM". */
   webllmModelId?: string;
-  /** Provider-native model slug — used for OpenRouter / Puter API calls. */
+  /** Provider-native model slug — used for OpenRouter API calls. */
   apiModelId?: string;
   /** Approximate on-device download size in MB (WebLLM models only). */
   sizeMB?: number;

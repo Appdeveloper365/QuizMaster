@@ -1,6 +1,5 @@
 import type { ChatMsg, ProviderId, Question } from "./types";
 import { webllm } from "./webllm";
-import { isSignedIn, puterChat } from "./puter";
 import { openRouterChat } from "./openrouter";
 import { fetchKnowledge, isGrounded, type Knowledge, type KnowledgeSource } from "./knowledge";
 import { buildExtractiveQuestions } from "./extractive";
@@ -85,7 +84,6 @@ type Runner = (sys: string, user: string) => Promise<string>;
 function makeRunners(ctx: AIContext): Array<{ id: ProviderId; label: string; available: boolean; run: Runner }> {
   const or: Runner = (sys, user) =>
     openRouterChat(ctx.openrouterKey, ctx.openrouterModel, [{ role: "system", content: sys }, { role: "user", content: user }], { maxTokens: 400, temperature: 0.4 });
-  const pu: Runner = (sys, user) => puterChat(`${sys}\n\n${user}`);
   const wl: Runner = (sys, user) =>
     // Stop at the completed JSON object (and any markdown fence) instead of
     // letting the model decode filler after it.
@@ -93,7 +91,6 @@ function makeRunners(ctx: AIContext): Array<{ id: ProviderId; label: string; ava
 
   const all = [
     { id: "webllm" as const, label: "On-device AI", available: webllm.webgpu, run: wl },
-    { id: "puter" as const, label: "Puter AI", available: isSignedIn(), run: pu },
     { id: "openrouter" as const, label: "OpenRouter AI", available: !!ctx.openrouterKey.trim(), run: or },
   ];
   // Selected provider first, then the rest as fallbacks.
@@ -575,10 +572,8 @@ export async function getHint(ctx: AIContext, q: Question, used: number): Promis
   const sys = "You are a friendly quiz coach. Be brief and encouraging.";
   const tries: Array<() => Promise<string>> = [];
   if (ctx.provider === "webllm" && webllm.readyModelId) tries.push(() => webllm.chat([{ role: "system", content: sys }, { role: "user", content: prompt }], undefined, 120));
-  if (ctx.provider === "puter" && isSignedIn()) tries.push(() => puterChat(`${sys}\n\n${prompt}`));
   if (ctx.provider === "openrouter" && ctx.openrouterKey) tries.push(() => openRouterChat(ctx.openrouterKey, ctx.openrouterModel, [{ role: "system", content: sys }, { role: "user", content: prompt }], { maxTokens: 120 }));
   if (webllm.readyModelId && ctx.provider !== "webllm") tries.push(() => webllm.chat([{ role: "system", content: sys }, { role: "user", content: prompt }], undefined, 120));
-  if (isSignedIn() && ctx.provider !== "puter") tries.push(() => puterChat(`${sys}\n\n${prompt}`));
   if (ctx.openrouterKey && ctx.provider !== "openrouter") tries.push(() => openRouterChat(ctx.openrouterKey, ctx.openrouterModel, [{ role: "system", content: sys }, { role: "user", content: prompt }], { maxTokens: 120 }));
 
   for (const t of tries) {
@@ -600,19 +595,13 @@ export async function chatWithAI(
 ): Promise<string> {
   const sys: ChatMsg = { role: "system", content: "You are Forge, the BrainForge AI quiz coach. Helpful, concise, encouraging. Explain quiz concepts simply." };
   const full = [sys, ...messages];
-  const order: ProviderId[] = [ctx.provider, "webllm", "puter", "openrouter"].filter((v, i, a) => a.indexOf(v) === i) as ProviderId[];
+  const order: ProviderId[] = [ctx.provider, "webllm", "openrouter"].filter((v, i, a) => a.indexOf(v) === i) as ProviderId[];
   let lastErr: unknown = null;
   for (const p of order) {
     try {
       if (p === "webllm") {
         if (!webllm.readyModelId) continue;
         return await webllm.chat(full, onToken, 700);
-      }
-      if (p === "puter") {
-        if (!isSignedIn()) continue;
-        const text = await puterChat(full.map((m) => `${m.role}: ${m.content}`).join("\n\n"));
-        onToken?.(text);
-        return text;
       }
       if (p === "openrouter") {
         if (!ctx.openrouterKey) continue;
@@ -624,5 +613,5 @@ export async function chatWithAI(
       lastErr = e;
     }
   }
-  throw lastErr instanceof Error ? lastErr : new Error("No AI provider available. Sign in with Puter, add an OpenRouter key, or wait for the on-device model.");
+  throw lastErr instanceof Error ? lastErr : new Error("No AI provider available. Add an OpenRouter key, or wait for the on-device model.");
 }

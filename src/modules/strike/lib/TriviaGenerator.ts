@@ -124,8 +124,6 @@ export class TriviaGenerator {
         answer = await this.generateWithWebLLM(prompt, model);
       } else if (model.provider === "OpenRouter") {
         answer = await this.generateWithOpenRouter(prompt, model);
-      } else if (model.provider === "Puter") {
-        answer = await this.generateWithPuter(prompt, model);
       } else {
         throw new Error(`Unsupported provider: ${model.provider}`);
       }
@@ -271,7 +269,7 @@ Requirements:
     } catch {
       throw new Error(
         `${specifier} is not installed in this project. Run "npm install @mlc-ai/web-llm" ` +
-        `or pick an OpenRouter/Puter model.`
+        `or pick an OpenRouter model.`
       );
     }
 
@@ -281,7 +279,7 @@ Requirements:
         initProgressCallback: (report: { progress: number; text: string }) => {
           console.info(`[WebLLM] ${(report.progress * 100).toFixed(0)}% — ${report.text}`);
         }
-      });
+      }, [{ context_window_size: 8192, sliding_window_size: -1 }]);
     }
 
     const completion = await this.webllmEngine.chat.completions.create({
@@ -329,22 +327,6 @@ Requirements:
     const data = await res.json();
     const content = data?.choices?.[0]?.message?.content;
     if (!content) throw new Error("OpenRouter returned an empty response");
-    return content;
-  }
-
-  /**
-   * Generate question using Puter.js (window.puter.ai.chat).
-   * Requires puter.js to be loaded on the page.
-   */
-  private async generateWithPuter(prompt: string, model: AIModel): Promise<string> {
-    const puter = (globalThis as any).puter;
-    if (!puter?.ai?.chat) {
-      throw new Error("Puter.js is not loaded — add <script src=\"https://js.puter.com/v2/\"></script> to the page");
-    }
-
-    const response = await puter.ai.chat(prompt, { model: model.apiModelId });
-    const content = typeof response === "string" ? response : response?.text;
-    if (!content) throw new Error("Puter returned an empty response");
     return content;
   }
 

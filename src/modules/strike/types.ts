@@ -108,7 +108,7 @@ export interface Profile {
   recentQuestions: string[];
 }
 
-export type AIProvider = "webllm" | "puter" | "openrouter" | "offline";
+export type AIProvider = "webllm" | "openrouter" | "offline";
 export type WebLLMStatus = "idle" | "loading" | "ready" | "error" | "unsupported";
 
 export interface AISettings {

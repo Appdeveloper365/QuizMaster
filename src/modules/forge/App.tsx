@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ExternalLink, Home, LoaderCircle, RotateCcw, Sparkles } from "lucide-react";
 import { QuizSession } from "./lib/ai";
-import { waitForPuter, signInWithPuter, isSignedIn, getUser } from "./lib/puter";
 import { webllm } from "./lib/webllm";
 import { prefetchKnowledge } from "./lib/knowledge";
 import { loadSettings, saveGeneratedQuestion, saveSettings } from "./lib/store";
-import type { ProviderId, PuterUser, Question, Settings } from "./lib/types";
+import type { ProviderId, Question, Settings } from "./lib/types";
 import "./index.css";
 import { beep } from "./components/ui";
 import { cn } from "@/utils/cn";
@@ -49,8 +48,6 @@ export default function App({ onBack }: { onBack?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [modelBusy, setModelBusy] = useState(false);
   const [sessionActive, setSessionActive] = useState(false);
-  const [puterReady, setPuterReady] = useState(false);
-  const [puterUser, setPuterUser] = useState<PuterUser | null>(null);
   const [showOpenRouterKey, setShowOpenRouterKey] = useState(settings.provider === "openrouter");
   const [status, setStatus] = useState("");
   const [memoryNote, setMemoryNote] = useState<string | null>(null);
@@ -70,14 +67,7 @@ export default function App({ onBack }: { onBack?: () => void }) {
       // Pre-fetch the strong on-device model in the background after first paint.
       void webllm.startBackgroundPrecache();
     }
-    let alive = true;
-    void waitForPuter(7000).then(async (ready) => {
-      if (!alive) return;
-      setPuterReady(ready);
-      if (ready && isSignedIn()) setPuterUser(await getUser());
-    });
     return () => {
-      alive = false;
       if (answerTimer.current) clearTimeout(answerTimer.current);
       sessionRef.current?.session.cancel();
     };
@@ -229,26 +219,6 @@ export default function App({ onBack }: { onBack?: () => void }) {
     }
   }
 
-  async function choosePuter() {
-    updateSettings({ ...settingsRef.current, provider: "puter" });
-    if (isSignedIn()) {
-      setPuterUser(await getUser());
-      setNotice("Puter is signed in.");
-      return;
-    }
-    if (!puterReady) {
-      setNotice("Puter is still loading. Try again in a moment.");
-      return;
-    }
-    setNotice(null);
-    try {
-      setPuterUser(await signInWithPuter());
-      setNotice("Puter is signed in.");
-    } catch (e: any) {
-      setNotice(e?.msg ?? e?.message ?? "Puter sign-in was not completed.");
-    }
-  }
-
   function chooseOpenRouter() {
     updateSettings({ ...settingsRef.current, provider: "openrouter" });
     setShowOpenRouterKey(true);
@@ -295,12 +265,9 @@ export default function App({ onBack }: { onBack?: () => void }) {
           )}
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
+        <div className="mt-5 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
           <button onClick={chooseWebLLM} disabled={modelBusy} className={cn("min-h-12 rounded-2xl border px-2 text-sm font-bold transition active:scale-[0.98] disabled:opacity-60", settings.provider === "webllm" ? "border-[#89987d] bg-white text-[#263024]" : "border-[#dedfdc] bg-[#eceee7] text-[#777d73]")}>
             {modelBusy ? "Loading WebLLM..." : "WebLLM"}
-          </button>
-          <button onClick={choosePuter} className={cn("min-h-12 rounded-2xl border px-2 text-sm font-bold transition active:scale-[0.98]", settings.provider === "puter" ? "border-[#89987d] bg-white text-[#263024]" : "border-[#dedfdc] bg-[#eceee7] text-[#777d73]")}>
-            {puterUser?.username ? `Puter · ${puterUser.username}` : "Puter"}
           </button>
           <button onClick={chooseOpenRouter} className={cn("min-h-12 rounded-2xl border px-2 text-sm font-bold transition active:scale-[0.98]", settings.provider === "openrouter" ? "border-[#89987d] bg-white text-[#263024]" : "border-[#dedfdc] bg-[#eceee7] text-[#777d73]")}>
             OpenRouter

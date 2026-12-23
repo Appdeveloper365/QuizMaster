@@ -5,9 +5,7 @@ import { createSingleQuestionMessages, parseSingleQuestion, SINGLE_QUESTION_SCHE
 import { isBundledModel } from "@/shared/bundled";
 import { buildAppConfigWithPacks, isPackInstalled, refreshInstalledPacks, BackgroundAssets } from "@/shared/backgroundAssets";
 import { isIOSPlatform, IOS_SAFE_MODEL_MB, STRIKE_IOS_MODEL_ID } from "./modelConfig";
-import { ensurePuter } from "@/shared/puter";
 import { openRouterChat } from "@/shared/openrouter";
-export { signInToPuter, signOutOfPuter, getPuterUser } from "@/shared/puter";
 
 export const WEBLLM_MODELS = [
   { id: "Qwen3.5-4B-q4f16_1-MLC", name: "Qwen 3.5 · 4B", note: "Single on-device model · about 2.5 GB GPU memory", badge: "Fast" },
@@ -51,7 +49,7 @@ async function withTimeout<T>(work: Promise<T>, timeoutMs: number, label: string
 
 export function getErrorMessage(caught: unknown, fallback: string): string {
   if (caught instanceof Error && /dynamically imported module|failed to fetch/i.test(caught.message)) {
-    return "The on-device AI library could not load. Reload the page and try again — Puter and OpenRouter still work.";
+    return "The on-device AI library could not load. Reload the page and try again — OpenRouter still works.";
   }
   if (caught instanceof Error && caught.message.trim()) return caught.message;
   if (typeof caught === "string" && caught.trim()) return caught;
@@ -172,6 +170,16 @@ export function loadedWebLLMModels(): string[] {
 
 let activeWebLLMRequests = 0;
 
+/**
+ * Cap the KV cache WebLLM allocates at engine load. By default WebLLM sizes
+ * the paged KV cache to the model's FULL context window (32K tokens for
+ * Qwen3-1.7B ≈ 3.6 GB of GPU memory), which makes WebKit's GPU process die
+ * mid-load on iOS — the app then drops back to the home screen right after
+ * the model finishes downloading. 8K tokens keeps the cache under ~1 GB;
+ * an over-long prompt throws a catchable error instead of crashing the GPU.
+ */
+export const MOBILE_CHAT_OPTS = { context_window_size: 8192, sliding_window_size: -1 } as const;
+
 /** True while any WebLLM completion (question or hint) is running. */
 export function webLLMBusy(): boolean {
   return activeWebLLMRequests > 0;
@@ -231,12 +239,12 @@ async function createEngineWithBackend(
     // Per WebLLM docs, reload() loads models into an existing engine instead of
     // recreating it. cacheBackend is an appConfig field set at engine creation,
     // so reload() doesn't need it repeated.
-    await engine.reload(wanted);
+    await engine.reload(wanted, wanted.map(() => MOBILE_CHAT_OPTS));
   } else {
     engine = await CreateMLCEngine(wanted, {
       appConfig,
       initProgressCallback: (report) => onProgress(report.progress, report.text),
-    });
+    }, wanted.map(() => MOBILE_CHAT_OPTS));
   }
   loadedModels = wanted;
   onProgress(1, "Ready · model artifacts are stored in WebLLM's persistent cache");
@@ -244,7 +252,7 @@ async function createEngineWithBackend(
 
 export async function loadWebLLM(models: string | string[], onProgress: (progress: number, text: string) => void) {
   const wanted = Array.isArray(models) ? [...new Set(models)] : [models];
-  if (!supportsWebGPU()) throw new Error("WebGPU is unavailable on this device or browser. Use Puter, OpenRouter, or the offline hint bank instead.");
+  if (!supportsWebGPU()) throw new Error("WebGPU is unavailable on this device or browser. Use OpenRouter, or the offline hint bank instead.");
   // iOS: make sure the model's Background Assets pack is installed before the
   // engine tries to load it. When the pack is present the engine reads weights
   // from the same-origin /_ba-models/ path (via buildAppConfigWithPacks) —
@@ -410,16 +418,6 @@ export async function askOpenRouter(key: string, model: string, question: Questi
   return testOnly ? text : validateHint(text, question);
 }
 
-export async function askPuter(question: Question) {
-  const puter = await ensurePuter();
-  if (!puter.auth.isSignedIn()) throw new Error("Sign in with Puter before requesting a cloud hint.");
-  const messages = hintMessages(question);
-  const response = await puter.ai.chat(`${messages.system}\n\n${messages.user}`, { model: "openai/gpt-5.4-nano" });
-  const text = cleanResponse(response);
-  if (!text) throw new Error("Puter returned an empty hint. Please try again.");
-  return validateHint(text, question);
-}
-
 export async function askWebLLM(model: string, question: Question) {
   if (!engine || !loadedModels.includes(model)) throw new Error("The local helper is not loaded yet.");
   activeWebLLMRequests += 1;
@@ -533,23 +531,5 @@ export async function generateOneWithOpenRouter(
   ], { maxTokens: 700, temperature: 0.3, xTitle: "SageStrike Question Forge" });
   const text = cleanResponse(raw);
   if (!text) throw new Error("OpenRouter returned an empty response. Please retry.");
-  return parseSingleQuestion(text, subject, difficulty, research, excludePrompts, steer.avoidFactKeys ?? []);
-}
-
-export async function generateOneWithPuter(
-  subject: string,
-  difficulty: Difficulty,
-  research: InternetResearch | null,
-  excludePrompts: string[],
-  facetIndex: number,
-  reinforceTopic = false,
-  steer: QuestionSteer = {}
-) {
-  const puter = await ensurePuter();
-  if (!puter.auth.isSignedIn()) throw new Error("Sign in with Puter before generating a question.");
-  const messages = createSingleQuestionMessages(subject, difficulty, research ?? await fetchInternetResearch(subject), excludePrompts, facetIndex, reinforceTopic, steer);
-  const response = await puter.ai.chat(`${messages.system}\n\n${messages.user}`, { model: "openai/gpt-5.4-nano" });
-  const text = cleanResponse(response);
-  if (!text) throw new Error("Puter returned an empty response. Please retry.");
   return parseSingleQuestion(text, subject, difficulty, research, excludePrompts, steer.avoidFactKeys ?? []);
 }

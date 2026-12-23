@@ -47,11 +47,9 @@ export default function Home(p: Props) {
 
   const engineName = p.settings.provider === "webllm"
     ? p.helperReady ? "WebLLM ready" : "WebLLM optional · source fallback"
-    : p.settings.provider === "puter"
-      ? "Puter AI"
-      : p.settings.provider === "openrouter"
-        ? "OpenRouter"
-        : "Verified sources";
+    : p.settings.provider === "openrouter"
+      ? "OpenRouter"
+      : "Verified sources";
 
   return (
     <div className="mx-auto max-w-5xl px-3 pb-28 pt-4 sm:px-5 sm:pt-8">

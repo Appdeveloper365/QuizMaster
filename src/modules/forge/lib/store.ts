@@ -1,5 +1,4 @@
 import type { GameResult, Question, QuestionHistoryEntry, Settings } from "./types";
-import { kvGet, kvSet } from "./puter";
 
 // NOTE: Settings are stored in localStorage, but the OpenRouter key is
 // intentionally excluded — it must live only in memory for the session and
@@ -70,8 +69,6 @@ export function saveResult(r: GameResult) {
   } catch {
     /* noop */
   }
-  // Cloud backup via Puter KV when signed in (best-effort).
-  void kvSet("brainforge:results", JSON.stringify(all)).catch(() => {});
 }
 
 export function loadQuestionHistory(): QuestionHistoryEntry[] {
@@ -206,23 +203,7 @@ export function loadQuestionMemory(): QuestionMemoryEntry[] {
   }
 }
 
-export async function syncResultsFromCloud(): Promise<GameResult[]> {
-  try {
-    const raw = await kvGet("brainforge:results");
-    if (!raw) return loadResults();
-    const cloud = JSON.parse(raw) as GameResult[];
-    const local = loadResults();
-    const merged = [...local, ...cloud.filter((c) => !local.some((l) => l.id === c.id))];
-    try {
-      localStorage.setItem(R_KEY, JSON.stringify(merged.slice(-60)));
-    } catch {
-      /* noop */
-    }
-    return merged;
-  } catch {
-    return loadResults();
-  }
-}
+
 
 export function gradeFor(pct: number): { grade: string; label: string; color: string } {
   if (pct >= 0.9) return { grade: "S", label: "Legendary", color: "#fbbf24" };

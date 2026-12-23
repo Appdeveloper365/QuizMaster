@@ -17,7 +17,7 @@ import { isIOSPlatform } from "@/modules/strike/lib/modelConfig";
 function modelErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error ?? "");
   if (/dynamically imported module|failed to fetch/i.test(message)) {
-    return "The on-device AI library could not load. Reload the page and try again — Puter and OpenRouter still work.";
+    return "The on-device AI library could not load. Reload the page and try again — OpenRouter still works.";
   }
   if (/cache|quota|storage|internal error/i.test(message)) {
     return "WebLLM could not save model files in browser storage. Free device storage or try again in Settings. Live-source quiz questions still work without the model.";
@@ -107,6 +107,16 @@ export const MODELS: ModelSpec[] = [
 export const PRIMARY_IDS = MODELS.filter((m) => m.tier === "primary").map((m) => m.id);
 
 type Listener = () => void;
+
+/**
+ * Cap the KV cache WebLLM allocates at engine load. By default WebLLM sizes
+ * the paged KV cache to the model's FULL context window (32K tokens for
+ * Qwen3-1.7B ≈ 3.6 GB of GPU memory), which makes WebKit's GPU process die
+ * mid-load on iOS — the app then drops back to the home screen right after
+ * the model finishes downloading. 8K tokens keeps the cache under ~1 GB;
+ * an over-long prompt throws a catchable error instead of crashing the GPU.
+ */
+const MOBILE_CHAT_OPTS = { context_window_size: 8192, sliding_window_size: -1 } as const;
 
 class WebLLMManager {
   states = new Map<string, ModelState>();
@@ -495,7 +505,7 @@ class WebLLMManager {
     let engine: any;
     if (residentBusy) {
       try {
-        engine = await CreateMLCEngine(id, { appConfig, initProgressCallback: onProgress });
+        engine = await CreateMLCEngine(id, { appConfig, initProgressCallback: onProgress }, [MOBILE_CHAT_OPTS]);
       } catch (e) {
         const message = modelErrorMessage(e);
         this.set(id, { status: "error", progress: 0, detail: message });
@@ -510,7 +520,7 @@ class WebLLMManager {
       this.set(id, { status: "queued", progress: 1, cached: true, downloadedMB: st.spec.sizeMB, detail: "Precached — loads instantly on demand" });
     } else {
       try {
-        engine = await CreateMLCEngine(id, { appConfig, initProgressCallback: onProgress });
+        engine = await CreateMLCEngine(id, { appConfig, initProgressCallback: onProgress }, [MOBILE_CHAT_OPTS]);
       } catch (e) {
         const message = modelErrorMessage(e);
         this.set(id, { status: "error", progress: 0, detail: message });
@@ -533,7 +543,7 @@ class WebLLMManager {
       if (st) this.set(id, { status: "loading", detail: "Switching helper model…" });
       const t0 = performance.now();
       try {
-        await this.engine.reload(id);
+        await this.engine.reload(id, [MOBILE_CHAT_OPTS]);
       } catch (e) {
         const message = modelErrorMessage(e);
         if (st) this.set(id, { status: "error", detail: message });
@@ -635,7 +645,7 @@ class WebLLMManager {
 
   /* ── chat ── */
   async chat(messages: ChatMsg[], onToken?: (t: string) => void, maxTokens = 512, temperature = 0.7, stop?: string[]): Promise<string> {
-    if (!this.engine || !this.activeId) throw new Error("On-device model is still downloading. Use Puter / OpenRouter for now.");
+    if (!this.engine || !this.activeId) throw new Error("On-device model is still downloading. Use OpenRouter for now.");
     const engine = this.engine;
     const stream = await engine.chat.completions.create({
       messages,

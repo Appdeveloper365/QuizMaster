@@ -15,7 +15,7 @@ const MODULES = [
     id: "forge",
     name: "BrainForge",
     eye: "On-Device Arena",
-    desc: "Instant quiz arena with on-device WebLLM, Puter sign-in and OpenRouter, fully private and offline-first.",
+    desc: "Instant quiz arena with on-device WebLLM and OpenRouter, fully private and offline-first.",
     join: "Start forging",
     theme: "forge",
   },

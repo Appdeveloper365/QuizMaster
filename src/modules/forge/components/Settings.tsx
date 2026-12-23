@@ -120,7 +120,6 @@ export default function Settings(p: Props) {
             className="min-h-[48px] w-full rounded-2xl border border-white/10 bg-[#14142b] px-3 text-sm text-white"
           >
             <option value="webllm">WebLLM · on-device when available</option>
-            <option value="puter">Puter AI · signed-in cloud</option>
             <option value="openrouter">OpenRouter · API key</option>
             <option value="offline">Verified source-only · no model</option>
           </select>

@@ -116,7 +116,7 @@ export default function App({ onBack }: AppProps) {
   // When the session advances and needs a new question, try the pipeline first.
   // This effect must serve every provider: engine.ts parks custom sessions on
   // awaitingQuestion, and nothing else runs mid-run — gating it on one provider
-  // left Puter/OpenRouter players stuck on an indeterminate progress bar.
+  // left cloud-provider players stuck on an indeterminate progress bar.
   useEffect(() => {
     if (!session?.awaitingQuestion) return;
     if (inFlightRef.current || busy) return;

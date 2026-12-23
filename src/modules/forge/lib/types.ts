@@ -1,4 +1,4 @@
-export type ProviderId = "webllm" | "puter" | "openrouter" | "offline";
+export type ProviderId = "webllm" | "openrouter" | "offline";
 
 export interface Question {
   q: string;
@@ -12,14 +12,6 @@ export interface Question {
   sourceTitle?: string;
   sourceUrl?: string;
   sourceSentence?: string;
-}
-
-export interface PuterUser {
-  username: string;
-  uuid?: string;
-  email?: string;
-  profile_picture?: string;
-  [k: string]: unknown;
 }
 
 export type PrecacheStatus =
