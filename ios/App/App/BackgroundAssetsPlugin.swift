@@ -62,7 +62,10 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Relay download progress for one pack to JS until the stream ends or
     /// the returned Task is cancelled (downloadPack cancels it when done).
     private func startProgressRelay(packId: String, modelId: String) -> Task<Void, Never> {
-        Task { [weak self] in
+        // Callers gate on iOS 26 (downloadPack), but the body still needs the
+        // availability check because deployment target is iOS 15.
+        guard #available(iOS 26.0, *) else { return Task {} }
+        let relay = Task { [weak self] in
             for await update in AssetPackManager.shared.statusUpdates(forAssetPackWithID: packId) {
                 switch update {
                 case .downloading(_, let progress):
@@ -78,6 +81,7 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
         }
+        return relay
     }
 
     @objc func isAvailable(_ call: CAPPluginCall) {
