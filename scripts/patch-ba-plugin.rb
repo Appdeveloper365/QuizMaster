@@ -37,14 +37,19 @@ end
 # whitespace of every key/value in this plist.
 content = File.read(PLIST_PATH)
 additions = []
-%w[BAHasManagedAssetPacks BAUsesAppleHosting].each do |key|
-  next if content.match?(%r{<key>#{key}</key>\s*<true\s*/>})
-  additions << "  <key>#{key}</key>\n  <true/>"
+# ITSAppUsesNonExemptEncryption = NO — the app only uses standard HTTPS/TLS
+# (WebLLM downloads), which is exempt. Without this key every upload stalls
+# on "Missing Compliance" in TestFlight.
+keys = { 'BAHasManagedAssetPacks' => 'true', 'BAUsesAppleHosting' => 'true',
+         'ITSAppUsesNonExemptEncryption' => 'false' }
+keys.each do |key, value|
+  next if content.match?(%r{<key>#{key}</key>\s*<#{value}\s*/>})
+  additions << "  <key>#{key}</key>\n  <#{value}/>"
 end
 unless additions.empty?
   content = content.sub(%r{</dict>\s*</plist>\z}m) { "#{additions.join("\n")}\n</dict>\n</plist>" }
   File.write(PLIST_PATH, content)
-  puts 'patch-ba-plugin: set BAHasManagedAssetPacks + BAUsesAppleHosting in Info.plist'
+  puts 'patch-ba-plugin: set Info.plist keys'
 else
   puts 'patch-ba-plugin: Info.plist keys already set'
 end
