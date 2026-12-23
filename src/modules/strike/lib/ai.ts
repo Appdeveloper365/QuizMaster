@@ -76,6 +76,16 @@ let probedCacheBackend: "cache" | "indexeddb" | null = null;
 // per-record limit, which the >190MB params shard requires.
 export async function getCacheBackend(): Promise<"cache" | "indexeddb"> {
   if (probedCacheBackend) return probedCacheBackend;
+  // iOS: the app origin is capacitor://localhost, and the Cache Storage API
+  // rejects non-http(s) request URLs ("request URL is not http/https"), so
+  // the https:// probe below would pass but caching real model files
+  // (capacitor://localhost/_ba-models/...) would fail. IndexedDB stores
+  // NDArrays by key with no URL-scheme constraint, and WKWebView's
+  // SQLite-backed IndexedDB has no Chromium-style ~128MB record limit.
+  if (isIOSPlatform()) {
+    probedCacheBackend = "indexeddb";
+    return probedCacheBackend;
+  }
   // Default to IndexedDB. The Cache Storage API can appear to work (probe put/
   // delete succeeds) but fail when caching real model binaries — opaque
   // cross-origin responses throw "Unexpected internal error" on cache.add().
@@ -244,8 +254,10 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
       await createEngineWithBackend(wanted, prebuiltAppConfig, cacheBackend, onProgress);
     } catch (error) {
       // The Cache Storage API can fail on real model binaries even when a probe
-      // passes. Retry once with IndexedDB, the documented reliable backend.
-      if (cacheBackend === "cache" && /cache/i.test(String(error))) {
+      // passes — including non-http(s) origin errors ("request URL is not
+      // http/https") when model URLs are served from capacitor://. Retry once
+      // with IndexedDB, the documented reliable backend.
+      if (cacheBackend === "cache" && /cache|http\/https/i.test(String(error))) {
         onProgress(0, "Cache backend failed · retrying with IndexedDB…");
         try {
           await createEngineWithBackend(wanted, prebuiltAppConfig, "indexeddb", onProgress);
