@@ -9,6 +9,12 @@ import { registerModelCacheCleanup } from "@/shared/modelCache";
 
 type ModuleId = "sage" | "forge" | "info";
 
+// E2E test hook (simulator only): when the web bundle is built with
+// VITE_E2E_SAGE=1 the app auto-opens the SageStrike module at startup so the
+// AI / model-loading flow can be exercised without manual taps. Shipping
+// builds never set this flag, so this always evaluates to false there.
+const E2E_AUTO_OPEN_SAGE = import.meta.env.VITE_E2E_SAGE === "1";
+
 // Browser-/status-bar tint per shell so the Android chrome matches each module's background.
 const THEME_COLORS: Record<ModuleId | "home", string> = {
   home: "#10131b",
@@ -26,7 +32,7 @@ const TITLES: Record<ModuleId | "home", string> = {
 };
 
 export default function App() {
-  const [moduleId, setModuleId] = useState<ModuleId | null>(null);
+  const [moduleId, setModuleId] = useState<ModuleId | null>(E2E_AUTO_OPEN_SAGE ? "sage" : null);
   const moduleIdRef = useRef<ModuleId | null>(null);
   moduleIdRef.current = moduleId;
 

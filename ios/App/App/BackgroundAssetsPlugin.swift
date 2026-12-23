@@ -48,8 +48,16 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
     private var progressByPack: [String: Double] = [:]
     private let progressLock = NSLock()
 
+    /// Trace hook for end-to-end simulator testing (visible via
+    /// `xcrun simctl spawn <udid> log stream`). Cheap and harmless in
+    /// shipping builds.
+    static func trace(_ message: String) {
+        NSLog("[BAPlugin] %@", message)
+    }
+
     public override func load() {
         super.load()
+        Self.trace("load() — plugin registered, no automatic BA subscriptions")
         // No automatic statusUpdates subscription here: on systems where the
         // pack manifest does not list our packs (simulator, or a build whose
         // asset packs are not attached in App Store Connect), consuming
@@ -85,14 +93,32 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func isAvailable(_ call: CAPPluginCall) {
+        #if targetEnvironment(simulator)
+        // The BackgroundAssets framework's lazy initialization asserts
+        // (EXC_BREAKPOINT — an uncatchable Swift trap inside dispatch_once)
+        // on the Simulator: there is no Background Assets daemon or manifest
+        // infrastructure there, so the FIRST AssetPackManager call traps no
+        // matter which API is used (verified via simulator crash reports
+        // App-2026-12-23-072005.ips and -072357.ips). Never touch the
+        // framework on the Simulator — report unavailable so JS degrades
+        // gracefully instead of crashing.
+        call.resolve(["available": false, "reason": "Background Assets is unavailable on the Simulator"])
+        #else
+        Self.trace("isAvailable() called")
         if #available(iOS 26.0, *) {
             call.resolve(["available": true])
         } else {
             call.resolve(["available": false, "reason": "Background Assets requires iOS 26 or later"])
         }
+        #endif
     }
 
     @objc func packStatus(_ call: CAPPluginCall) {
+        #if targetEnvironment(simulator)
+        Self.trace("packStatus() called — simulator: reporting no packs")
+        call.resolve(["packs": []])
+        #else
+        Self.trace("packStatus() called")
         guard #available(iOS 26.0, *) else {
             call.resolve(["packs": []])
             return
@@ -100,6 +126,20 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
         let modelIds = call.getArray("modelIds", String.self) ?? Self.modelIds
         Task {
             var packs: [[String: Any]] = []
+            // Enumerate the device manifest FIRST: status(ofAssetPackWithID:)
+            // asserts (EXC_BREAKPOINT — uncatchable Swift trap) for pack ids
+            // the manifest does not list (simulator, or a build whose packs
+            // are not attached in App Store Connect). Verified via simulator
+            // crash report 2026-12-23-072005.ips. Only query packs the
+            // manifest actually lists; everything else reports not installed.
+            let manifestIDs: Set<String>
+            do {
+                manifestIDs = Set(try await AssetPackManager.shared.allAssetPacks.map(\.id))
+                Self.trace("packStatus: manifest lists \(manifestIDs.count) pack(s)")
+            } catch {
+                Self.trace("packStatus: manifest unavailable (\(error.localizedDescription)) — all packs report not installed")
+                manifestIDs = []
+            }
             for modelId in modelIds {
                 let packId = Self.packId(for: modelId)
                 var entry: [String: Any] = [
@@ -109,7 +149,9 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
                     "downloading": false,
                     "progress": 0.0,
                 ]
-                if let status = try? await AssetPackManager.shared.status(ofAssetPackWithID: packId) {
+                if manifestIDs.contains(packId),
+                   let status = try? await AssetPackManager.shared.status(ofAssetPackWithID: packId) {
+                    Self.trace("packStatus: \(packId) status=\(status)")
                     entry["installed"] = status.contains(.downloaded)
                     entry["downloading"] = status.contains(.downloading)
                     if status.contains(.downloading) {
@@ -118,14 +160,22 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
                         progressLock.unlock()
                         entry["progress"] = fraction
                     }
+                } else {
+                    Self.trace("packStatus: \(packId) not in manifest — reporting not installed")
                 }
                 packs.append(entry)
             }
             call.resolve(["packs": packs])
         }
+        #endif
     }
 
     @objc func downloadPack(_ call: CAPPluginCall) {
+        #if targetEnvironment(simulator)
+        Self.trace("downloadPack()/localBaseURL() called — simulator: rejecting")
+        call.reject("Background Assets requires a real device — the Simulator has no Background Assets support")
+        #else
+        Self.trace("downloadPack() called")
         guard #available(iOS 26.0, *), let modelId = call.getString("modelId") else {
             call.reject("Background Assets requires iOS 26 or later")
             return
@@ -134,6 +184,7 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
         Task { [weak self] in
             do {
                 let pack = try await AssetPackManager.shared.assetPack(withID: packId)
+                Self.trace("downloadPack: pack \(packId) resolved — starting progress relay")
                 // The pack resolved — safe to subscribe to its status stream
                 // (subscribing for a pack the manifest does not list traps
                 // inside the framework, so only do this once it exists).
@@ -144,15 +195,23 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
                     try await AssetPackManager.shared.ensureLocalAvailability(of: pack)
                 }
                 relay?.cancel()
+                Self.trace("downloadPack: pack \(packId) locally available")
                 call.resolve()
             } catch {
+                Self.trace("downloadPack: FAILED for \(packId): \(error.localizedDescription)")
                 self?.emit(modelId: modelId, progress: 0, error: error.localizedDescription)
                 call.reject(error.localizedDescription)
             }
         }
+        #endif
     }
 
     @objc func localBaseURL(_ call: CAPPluginCall) {
+        #if targetEnvironment(simulator)
+        Self.trace("downloadPack()/localBaseURL() called — simulator: rejecting")
+        call.reject("Background Assets requires a real device — the Simulator has no Background Assets support")
+        #else
+        Self.trace("localBaseURL() called")
         guard #available(iOS 26.0, *), let modelId = call.getString("modelId") else {
             call.reject("Background Assets requires iOS 26 or later")
             return
@@ -160,6 +219,10 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
         let packId = Self.packId(for: modelId)
         Task {
             do {
+                // Resolve the pack first: assetPack(withID:) throws for ids
+                // the manifest does not list, while status(ofAssetPackWithID:)
+                // would trap (see packStatus). Once resolved, status is safe.
+                _ = try await AssetPackManager.shared.assetPack(withID: packId)
                 let status = try await AssetPackManager.shared.status(ofAssetPackWithID: packId)
                 guard status.contains(.downloaded) else {
                     call.reject("Pack not installed")
@@ -174,6 +237,7 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("Pack not installed")
             }
         }
+        #endif
     }
 
     /// Asset pack id — must match scripts/package-model-assets.sh.
@@ -228,6 +292,7 @@ final class BAModelRouter: Router {
     }
 
     func route(for path: String) -> String {
+        #if !targetEnvironment(simulator)
         if #available(iOS 26.0, *), path.hasPrefix(BackgroundAssetsPlugin.pathPrefix) {
             // Request: /_ba-models/<modelId>/<file>
             // The pack stores files under models/<modelId>/<file> (the
@@ -239,11 +304,14 @@ final class BAModelRouter: Router {
                 for candidate in ["models/\(relativePath)", relativePath] {
                     if let url = try? AssetPackManager.shared.url(for: FilePath(candidate)),
                        FileManager.default.fileExists(atPath: url.path) {
+                        BackgroundAssetsPlugin.trace("router: served \(candidate) from pack")
                         return url.path
                     }
                 }
+                BackgroundAssetsPlugin.trace("router: \(relativePath) NOT found in any pack")
             }
         }
+        #endif
         return fallback.route(for: path)
     }
 }
