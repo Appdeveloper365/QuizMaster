@@ -1,4 +1,5 @@
 import type { AISettings, Profile, QuestionHistoryItem } from "../types";
+import { getStrikeDefaultModelId } from "./modelConfig";
 
 const PROFILE_KEY = "sagestrike.profile.v1";
 const SETTINGS_KEY = "sagestrike.ai.v1";
@@ -21,7 +22,7 @@ export const DEFAULT_PROFILE: Profile = {
 
 export const DEFAULT_AI_SETTINGS: AISettings = {
   provider: "webllm",
-  webllmModel: "Qwen3.5-4B-q4f16_1-MLC",
+  webllmModel: getStrikeDefaultModelId(),
   openRouterModel: "qwen/qwen3.5-9b",
   autoPreload: true,
   rememberKey: false,
@@ -46,8 +47,15 @@ export function loadAISettings(): AISettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_AI_SETTINGS;
     const saved = { ...DEFAULT_AI_SETTINGS, ...JSON.parse(raw) } as AISettings;
-    if (saved.webllmModel !== DEFAULT_AI_SETTINGS.webllmModel) {
-      saved.webllmModel = DEFAULT_AI_SETTINGS.webllmModel;
+    // A saved model from another platform (e.g. the 4B default persisted by
+    // a desktop visit) can exceed the iOS memory ceiling — snap back to the
+    // platform default unless the user explicitly customized the model.
+    const platformDefault = getStrikeDefaultModelId();
+    if (saved.webllmModel !== DEFAULT_AI_SETTINGS.webllmModel && !saved.modelCustomized) {
+      saved.webllmModel = platformDefault;
+    }
+    if (saved.webllmModel === DEFAULT_AI_SETTINGS.webllmModel) {
+      saved.webllmModel = platformDefault;
     }
     return saved;
   } catch {

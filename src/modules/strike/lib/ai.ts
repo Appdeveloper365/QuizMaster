@@ -2,7 +2,9 @@ import type { MLCEngine } from "@mlc-ai/web-llm";
 import type { Difficulty, Question } from "../types";
 import { fetchInternetResearch, type InternetResearch } from "./internetResearch";
 import { createSingleQuestionMessages, parseSingleQuestion, SINGLE_QUESTION_SCHEMA, type QuestionSteer } from "./quizGeneration";
-import { buildAppConfig, isBundledModel } from "@/shared/bundled";
+import { isBundledModel } from "@/shared/bundled";
+import { buildAppConfigWithPacks, isPackInstalled, BackgroundAssets } from "@/shared/backgroundAssets";
+import { isIOSPlatform, IOS_SAFE_MODEL_MB, STRIKE_IOS_MODEL_ID } from "./modelConfig";
 import { ensurePuter } from "@/shared/puter";
 import { openRouterChat } from "@/shared/openrouter";
 export { signInToPuter, signOutOfPuter, getPuterUser } from "@/shared/puter";
@@ -14,8 +16,11 @@ export const WEBLLM_MODELS = [
 // Single on-device model used for all question generation. Qwen3.5 4B is the
 // newest WebLLM-supported Qwen at a size that stays practical on-device
 // (Qwen3.5 9B needs ~5 GB of GPU memory; 0.8B/2B are too weak for grounded
-// quiz generation).
-export const WEBLLM_FAST_MODEL = "Qwen3.5-4B-q4f16_1-MLC";
+// quiz generation). On iOS the 4B build exceeds the WKWebView memory ceiling
+// (the OS kills the page mid-load), so iOS uses the 1.7B model instead —
+// delivered as an App Store Background Assets pack that loads from
+// ba-models:// with no HuggingFace dependency.
+export const WEBLLM_FAST_MODEL = isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "Qwen3.5-4B-q4f16_1-MLC";
 
 export const OPENROUTER_MODELS = [
   { id: "qwen/qwen3.5-9b", name: "Qwen3.5 9B", note: "Fast, low-latency helper" },
@@ -133,6 +138,8 @@ export function webLLMBusy(): boolean {
 export async function isWebLLMCached(model: string) {
   // Shipped in the app bundle — no runtime download, always "cached".
   if (await isBundledModel(model)) return true;
+  // Installed Apple Background Assets pack — served locally, no HuggingFace.
+  if (await isPackInstalled(model)) return true;
   if (!supportsWebGPU()) return false;
   const { hasModelInCache, prebuiltAppConfig } = await import("@mlc-ai/web-llm");
   const backend = await getCacheBackend();
@@ -161,7 +168,22 @@ async function createEngineWithBackend(
   onProgress: (progress: number, text: string) => void,
 ): Promise<void> {
   const { CreateMLCEngine } = await import("@mlc-ai/web-llm");
-  const appConfig = { ...(await buildAppConfig(prebuiltAppConfig)), cacheBackend };
+  // iOS: refuse oversize on-device models before the engine can OOM-kill the
+  // whole page (the app would just reload to Home). Only small builds
+  // (≤ ~1 GB) fit under the WKWebView memory ceiling.
+  if (isIOSPlatform()) {
+    const oversize = wanted.find((id) => !/0\.5B|0\.6B|0\.8B|-1B|1\.7B/i.test(id));
+    if (oversize) {
+      throw new Error(
+        `${oversize} is too large for iOS (limit ${IOS_SAFE_MODEL_MB} MB) — the system would kill the page. ` +
+        `Use the 1.7B model (delivered via Background Assets) or a cloud provider.`
+      );
+    }
+  }
+  // Bundled models resolve to local /models/ paths; installed Background
+  // Assets packs resolve to ba-models:// (no HuggingFace dependency);
+  // everything else keeps the stock HuggingFace flow.
+  const appConfig = { ...(await buildAppConfigWithPacks(prebuiltAppConfig)), cacheBackend };
   if (engine) {
     // Per WebLLM docs, reload() loads models into an existing engine instead of
     // recreating it. cacheBackend is an appConfig field set at engine creation,
@@ -180,6 +202,25 @@ async function createEngineWithBackend(
 export async function loadWebLLM(models: string | string[], onProgress: (progress: number, text: string) => void) {
   const wanted = Array.isArray(models) ? [...new Set(models)] : [models];
   if (!supportsWebGPU()) throw new Error("WebGPU is unavailable on this device or browser. Use Puter, OpenRouter, or the offline hint bank instead.");
+  // iOS: make sure the model's Background Assets pack is installed before the
+  // engine tries to load it. When the pack is present the engine reads weights
+  // from ba-models:// (via buildAppConfigWithPacks) — no HuggingFace fetch at
+  // all, so the model works even if HuggingFace changes or disappears.
+  if (isIOSPlatform()) {
+    for (const model of wanted) {
+      if (!(await isBundledModel(model)) && !(await isPackInstalled(model))) {
+        onProgress(0, `Preparing ${model} via Apple Background Assets…`);
+        try {
+          await BackgroundAssets.downloadPack({ modelId: model });
+        } catch {
+          throw new Error(
+            `The ${model} model pack could not be downloaded. It is delivered via Apple Background Assets ` +
+            `(iOS 26+). Check your connection, or use a cloud provider instead.`
+          );
+        }
+      }
+    }
+  }
   if (webLLMReady(wanted)) {
     onProgress(1, "Model is already loaded and ready");
     return;
