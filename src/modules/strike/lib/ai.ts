@@ -1,4 +1,3 @@
-import type { MLCEngine } from "@mlc-ai/web-llm";
 import type { Difficulty, Question } from "../types";
 import { fetchInternetResearch, type InternetResearch } from "./internetResearch";
 import { createSingleQuestionMessages, parseSingleQuestion, SINGLE_QUESTION_SCHEMA, type QuestionSteer } from "./quizGeneration";
@@ -6,6 +5,15 @@ import { isBundledModel } from "@/shared/bundled";
 import { buildAppConfigWithPacks, isPackInstalled, refreshInstalledPacks, BackgroundAssets } from "@/shared/backgroundAssets";
 import { isIOSPlatform, IOS_SAFE_MODEL_MB, STRIKE_IOS_MODEL_ID } from "./modelConfig";
 import { openRouterChat } from "@/shared/openrouter";
+import {
+  getSharedEngine,
+  getSharedEngineModels,
+  isSharedEngineReady,
+  releaseSharedEngine,
+  ensureSharedModels,
+  beginSharedRequest,
+  endSharedRequest,
+} from "@/shared/webllmEngine";
 
 export const WEBLLM_MODELS = [
   { id: "Qwen3.5-4B-q4f16_1-MLC", name: "Qwen 3.5 · 4B", note: "Single on-device model · about 2.5 GB GPU memory", badge: "Fast" },
@@ -26,8 +34,8 @@ export const OPENROUTER_MODELS = [
   { id: "qwen/qwen3.5-35b-a3b", name: "Qwen3.5 35B A3B", note: "More capable, uses more credits" },
 ];
 
-let engine: MLCEngine | null = null;
-let loadedModels: string[] = [];
+// Engine ownership lives in the shared broker (@/shared/webllmEngine) so
+// SageStrike and BrainForge never hold two engines at once.
 let loadingModels: string[] = [];
 let loadingPromise: Promise<void> | null = null;
 
@@ -130,12 +138,9 @@ async function ensureGPUAvailable(onProgress?: (progress: number, text: string) 
   const probe = () => gpu.requestAdapter().then((a: unknown) => a != null);
   if (await probe().catch(() => false)) return;
   onProgress?.(0, "GPU is busy — freeing it from other AI modules…");
-  try {
-    const { webllm } = await import("@/modules/forge/lib/webllm");
-    await webllm.releaseGPU();
-  } catch {
-    /* forge may not be bundled in this build */
-  }
+  // One shared engine for the whole app: releasing it frees the GPU device
+  // for whoever asks next (weights stay cached, reload is instant).
+  await releaseSharedEngine();
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     if (await probe().catch(() => false)) return;
@@ -149,23 +154,16 @@ async function ensureGPUAvailable(onProgress?: (progress: number, text: string) 
 /** Release the resident engine's GPU memory (used when the app closes so the
  *  session-scoped model-cache cleanup can free everything). */
 export async function unloadWebLLMEngine(): Promise<void> {
-  if (!engine) return;
-  try {
-    await engine.unload();
-  } catch {
-    /* engine may already be gone */
-  }
-  engine = null;
-  loadedModels = [];
+  await releaseSharedEngine();
 }
 
 export function webLLMReady(models: string[]) {
-  return engine !== null && models.every((model) => loadedModels.includes(model));
+  return isSharedEngineReady(models);
 }
 
 /** Models currently resident in the engine (the pipeline rotates through these). */
 export function loadedWebLLMModels(): string[] {
-  return engine ? [...loadedModels] : [];
+  return getSharedEngineModels();
 }
 
 let activeWebLLMRequests = 0;
@@ -212,8 +210,8 @@ function sameSet(a: string[], b: string[]) {
   return a.length === b.length && a.every((model) => b.includes(model));
 }
 
-// Loads one or more models into a single MLCEngine. WebLLM keeps a separate
-// request lock per loaded model, so multiple models can generate concurrently.
+// Loads one or more models into the SHARED engine. When a different model is
+// already resident the broker reload()s in place — never a second engine.
 /** Try creating/loading the engine with a given cache backend. */
 async function createEngineWithBackend(
   wanted: string[],
@@ -239,18 +237,17 @@ async function createEngineWithBackend(
   // dependency; WebLLM rejects non-http(s) custom schemes).
   // everything else keeps the stock HuggingFace flow.
   const appConfig = { ...(await buildAppConfigWithPacks(prebuiltAppConfig)), cacheBackend };
-  if (engine) {
-    // Per WebLLM docs, reload() loads models into an existing engine instead of
-    // recreating it. cacheBackend is an appConfig field set at engine creation,
-    // so reload() doesn't need it repeated.
-    await engine.reload(wanted, wanted.map(() => MOBILE_CHAT_OPTS));
-  } else {
-    engine = await CreateMLCEngine(wanted, {
-      appConfig,
-      initProgressCallback: (report) => onProgress(report.progress, report.text),
-    }, wanted.map(() => MOBILE_CHAT_OPTS));
-  }
-  loadedModels = wanted;
+  await ensureSharedModels(wanted, {
+    create: async (ids) =>
+      CreateMLCEngine(
+        ids,
+        {
+          appConfig,
+          initProgressCallback: (report) => onProgress(report.progress, report.text),
+        },
+        ids.map(() => MOBILE_CHAT_OPTS),
+      ),
+  });
   onProgress(1, "Ready · model artifacts are stored in WebLLM's persistent cache");
 }
 
@@ -313,19 +310,13 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
       // other modules' engines and retry the whole engine creation once.
       if (/compatible GPU/i.test(String(error))) {
         onProgress(0, "GPU was busy — releasing it and retrying…");
-        try {
-          const { webllm } = await import("@/modules/forge/lib/webllm");
-          await webllm.releaseGPU();
-        } catch {
-          /* forge may not be bundled in this build */
-        }
+        await releaseSharedEngine();
         await new Promise((resolve) => setTimeout(resolve, 1500));
         try {
           await createEngineWithBackend(wanted, prebuiltAppConfig, cacheBackend, onProgress);
           return;
         } catch (retryError) {
-          engine = null;
-          loadedModels = [];
+          await releaseSharedEngine();
           throw retryError;
         }
       }
@@ -339,21 +330,18 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
           await createEngineWithBackend(wanted, prebuiltAppConfig, "indexeddb", onProgress);
           return;
         } catch (retryError) {
-          engine = null;
-          loadedModels = [];
+          await releaseSharedEngine();
           throw retryError;
         }
       }
-      engine = null;
-      loadedModels = [];
+      await releaseSharedEngine();
       throw error;
     }
   })();
   try {
     await loadingPromise;
   } catch (error) {
-    engine = null;
-    loadedModels = [];
+    await releaseSharedEngine();
     throw error;
   } finally {
     loadingPromise = null;
@@ -423,11 +411,13 @@ export async function askOpenRouter(key: string, model: string, question: Questi
 }
 
 export async function askWebLLM(model: string, question: Question) {
-  if (!engine || !loadedModels.includes(model)) throw new Error("The local helper is not loaded yet.");
+  const eng = getSharedEngine();
+  if (!eng || !isSharedEngineReady([model])) throw new Error("The local helper is not loaded yet.");
   activeWebLLMRequests += 1;
+  beginSharedRequest();
   try {
     const messages = hintMessages(question);
-    const response = await engine.chat.completions.create({
+    const response = await eng.chat.completions.create({
       model,
       messages: [{ role: "system", content: messages.system }, { role: "user", content: messages.user }],
       temperature: 0.35,
@@ -439,6 +429,7 @@ export async function askWebLLM(model: string, question: Question) {
     return validateHint(text, question);
   } finally {
     activeWebLLMRequests -= 1;
+    endSharedRequest();
   }
 }
 
@@ -452,8 +443,10 @@ async function webLLMQuestionOnce(
   reinforceTopic: boolean,
   steer: QuestionSteer = {}
 ): Promise<Question> {
-  if (!engine || !loadedModels.includes(model)) throw new Error(`The ${model} model is not loaded yet.`);
+  const eng = getSharedEngine();
+  if (!eng || !isSharedEngineReady([model])) throw new Error(`The ${model} model is not loaded yet.`);
   activeWebLLMRequests += 1;
+  beginSharedRequest();
   try {
     const messages = createSingleQuestionMessages(subject, difficulty, research, excludePrompts, facetIndex, reinforceTopic, steer);
     const requestBase = {
@@ -475,7 +468,7 @@ async function webLLMQuestionOnce(
 
     let response;
     try {
-      response = await withTimeout(engine.chat.completions.create({
+      response = await withTimeout(eng.chat.completions.create({
         ...requestBase,
         response_format: { type: "json_object", schema: SINGLE_QUESTION_SCHEMA },
       }), WEBLLM_QUESTION_TIMEOUT_MS, "Question generation");
@@ -486,9 +479,9 @@ async function webLLMQuestionOnce(
       // to 325s across a session. Interrupt the engine on timeout so the
       // retry (and everything after it) starts from a clean request queue.
       if (/timed out/i.test(String(caught instanceof Error ? caught.message : caught))) {
-        try { await engine.interruptGenerate(); } catch { /* engine may already be idle */ }
+        try { await eng.interruptGenerate(); } catch { /* engine may already be idle */ }
       }
-      response = await withTimeout(engine.chat.completions.create({
+      response = await withTimeout(eng.chat.completions.create({
         ...requestBase,
         response_format: { type: "json_object" },
       }), WEBLLM_QUESTION_TIMEOUT_MS, "Question generation");
@@ -499,6 +492,7 @@ async function webLLMQuestionOnce(
     return parseSingleQuestion(text, subject, difficulty, research, excludePrompts, steer.avoidFactKeys ?? []);
   } finally {
     activeWebLLMRequests -= 1;
+    endSharedRequest();
   }
 }
 

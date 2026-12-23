@@ -1,4 +1,5 @@
 import type { GameResult, Question, QuestionHistoryEntry, Settings } from "./types";
+import { isIOSPlatform, STRIKE_IOS_MODEL_ID } from "@/modules/strike/lib/modelConfig";
 
 // NOTE: Settings are stored in localStorage, but the OpenRouter key is
 // intentionally excluded — it must live only in memory for the session and
@@ -11,7 +12,9 @@ export const DEFAULT_SETTINGS: Settings = {
   provider: "webllm",
   openrouterKey: "",
   openrouterModel: "openrouter/free",
-  webllmModel: "Qwen3.5-4B-q4f16_1-MLC",
+  // Same on-device model as SageStrike on iOS so both modules share one
+  // engine without a model swap; the 4B build is unsafe under WKWebView.
+  webllmModel: isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "Qwen3.5-4B-q4f16_1-MLC",
   sound: true,
 };
 
@@ -37,6 +40,16 @@ export function loadSettings(): Settings {
     // bundled/current models load instantly instead.
     if (rest.webllmModel && !OFFERED_MODELS.has(rest.webllmModel)) {
       rest.webllmModel = DEFAULT_SETTINGS.webllmModel;
+    }
+    // On iOS, migrate oversized saved models (3B/4B/7B/9B) to the shared
+    // iOS-safe default so both modules stay on one engine without a swap.
+    const IOS_SAFE_MODELS = new Set([
+      "Qwen3.5-0.8B-q4f16_1-MLC",
+      "Qwen3-1.7B-q4f16_1-MLC",
+      "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+    ]);
+    if (isIOSPlatform() && rest.webllmModel && !IOS_SAFE_MODELS.has(rest.webllmModel)) {
+      rest.webllmModel = STRIKE_IOS_MODEL_ID;
     }
     return { ...DEFAULT_SETTINGS, ...rest, openrouterKey: "" };
   } catch {

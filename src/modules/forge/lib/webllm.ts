@@ -2,6 +2,13 @@ import type { ChatMsg, ModelSpec, ModelState, PrecacheStatus } from "./types";
 import { getBundledModels } from "@/shared/bundled";
 import { buildAppConfigWithPacks, isPackInstalled } from "@/shared/backgroundAssets";
 import { isIOSPlatform } from "@/modules/strike/lib/modelConfig";
+import {
+  getSharedEngine,
+  ensureSharedModels,
+  releaseSharedEngine,
+  beginSharedRequest,
+  endSharedRequest,
+} from "@/shared/webllmEngine";
 
 /* ─────────────────────────────────────────────────────────────
    WebLLM Precache Helper — on-device AI Assist models.
@@ -124,7 +131,8 @@ class WebLLMManager {
   states = new Map<string, ModelState>();
   private listeners = new Set<Listener>();
   private lib: any | null = null;
-  private engine: any | null = null; // resident helper engine
+  // The engine itself lives in the shared broker (@/shared/webllmEngine) so
+  // SageStrike and BrainForge never hold two engines at once.
   private activeId: string | null = null;
   private queue: string[] = [];
   private running = false;
@@ -288,6 +296,39 @@ class WebLLMManager {
     // uses). Vite splits it into a lazy chunk; no CDN needed.
     this.lib = await import("@mlc-ai/web-llm");
     return this.lib;
+  }
+
+  /** Create-callback for the shared engine broker: one engine, packs-aware
+   *  appConfig, iOS forced to IndexedDB (Cache API rejects capacitor://). */
+  private sharedCreate(progressId: string) {
+    return async (ids: string[]) => {
+      const lib = await this.loadLib();
+      const CreateMLCEngine = lib.CreateMLCEngine ?? lib.default?.CreateMLCEngine;
+      if (!CreateMLCEngine) throw new Error("WebLLM engine failed to load.");
+      const appConfig = {
+        ...(await buildAppConfigWithPacks(lib.prebuiltAppConfig)),
+        ...(isIOSPlatform() ? { cacheBackend: "indexeddb" as const } : {}),
+      };
+      return CreateMLCEngine(
+        ids,
+        { appConfig, initProgressCallback: (report: any) => this.reportProgress(report, progressId) },
+        ids.map(() => MOBILE_CHAT_OPTS),
+      );
+    };
+  }
+
+  private reportProgress(p: any, fallbackId: string) {
+    const tid = this.progressTarget ?? fallbackId;
+    const tst = this.states.get(tid);
+    if (!tst) return;
+    const prog = typeof p?.progress === "number" ? Math.min(1, Math.max(0, p.progress)) : 0;
+    const phase = prog < 0.92 ? "downloading" : "loading";
+    this.set(tid, {
+      status: phase as PrecacheStatus,
+      progress: prog,
+      downloadedMB: Math.round(prog * tst.spec.sizeMB),
+      detail: p?.text ?? (phase === "downloading" ? "Downloading weights…" : "Compiling on GPU…"),
+    });
   }
 
   /**
@@ -469,96 +510,62 @@ class WebLLMManager {
       throw new Error("This model is too large for iPhone/iPad Safari — iOS may close the tab. Choose a smaller model or use cloud AI.");
     }
 
-    const lib = await this.loadLib();
-    const CreateMLCEngine = lib.CreateMLCEngine ?? lib.default?.CreateMLCEngine;
-    if (!CreateMLCEngine) throw new Error("WebLLM engine failed to load.");
-
-    // Bundled models resolve to local /models/ paths; iOS packs installed via
-    // Apple Background Assets resolve to same-origin /_ba-models/ paths; everything else
-    // keeps the stock HuggingFace flow (falls back gracefully).
-    // iOS: force IndexedDB — the Cache Storage API rejects the app's
-    // capacitor:// origin ("request URL is not http/https").
-    const appConfig = {
-      ...(await buildAppConfigWithPacks(lib.prebuiltAppConfig)),
-      ...(isIOSPlatform() ? { cacheBackend: "indexeddb" as const } : {}),
-    };
-
     this.progressTarget = id;
     this.set(id, { status: "downloading", progress: 0, detail: "Starting background download…" });
     const t0 = performance.now();
 
-    const onProgress = (p: any) => {
-      const tid = this.progressTarget ?? id;
-      const tst = this.states.get(tid);
-      if (!tst) return;
-      const prog = typeof p?.progress === "number" ? Math.min(1, Math.max(0, p.progress)) : 0;
-      const phase = prog < 0.92 ? "downloading" : "loading";
-      this.set(tid, {
-        status: phase as PrecacheStatus,
-        progress: prog,
-        downloadedMB: Math.round(prog * tst.spec.sizeMB),
-        detail: p?.text ?? (phase === "downloading" ? "Downloading weights…" : "Compiling on GPU…"),
+    // Never build a second engine next to the resident one: two sets of
+    // weights + KV cache in the GPU process is what intermittently killed
+    // WebGPU on iOS. If the shared engine is busy with a different model,
+    // just make sure the weights are on disk and mark it load-on-demand.
+    if (getSharedEngine() && this.activeId && this.activeId !== id) {
+      const cached = await this.checkCache(id).catch(() => false);
+      this.set(id, {
+        status: "queued",
+        progress: 1,
+        cached: true,
+        downloadedMB: st.spec.sizeMB,
+        detail: cached
+          ? "Downloaded — loads instantly on demand"
+          : "Waiting — the shared AI engine is busy with another model",
       });
-    };
-
-    // If another model is resident, precache this one in a temp engine
-    // then unload it — weights stay cached for instant future loads.
-    const residentBusy = !!this.engine && this.activeId && this.activeId !== id;
-    let engine: any;
-    if (residentBusy) {
-      try {
-        engine = await CreateMLCEngine(id, { appConfig, initProgressCallback: onProgress }, [MOBILE_CHAT_OPTS]);
-      } catch (e) {
-        const message = modelErrorMessage(e);
-        this.set(id, { status: "error", progress: 0, detail: message });
-        throw new Error(message);
-      }
-      try {
-        await engine.unload?.();
-      } catch {
-        /* keep temp engine referenced so GC doesn't kill GPU buffers mid-flight */
-        (this as any)._spare = engine;
-      }
-      this.set(id, { status: "queued", progress: 1, cached: true, downloadedMB: st.spec.sizeMB, detail: "Precached — loads instantly on demand" });
-    } else {
-      try {
-        engine = await CreateMLCEngine(id, { appConfig, initProgressCallback: onProgress }, [MOBILE_CHAT_OPTS]);
-      } catch (e) {
-        const message = modelErrorMessage(e);
-        this.set(id, { status: "error", progress: 0, detail: message });
-        throw new Error(message);
-      }
-      this.engine = engine;
-      this.activeId = id;
-      this.set(id, { status: "ready", progress: 1, cached: true, downloadedMB: st.spec.sizeMB, detail: `Ready in ${((performance.now() - t0) / 1000).toFixed(1)}s — AI helper online` });
+      this.persist(id);
+      return;
     }
+
+    try {
+      await ensureSharedModels([id], { create: this.sharedCreate(id) });
+    } catch (e) {
+      const message = modelErrorMessage(e);
+      this.set(id, { status: "error", progress: 0, detail: message });
+      throw new Error(message);
+    }
+    this.activeId = id;
+    this.set(id, { status: "ready", progress: 1, cached: true, downloadedMB: st.spec.sizeMB, detail: `Ready in ${((performance.now() - t0) / 1000).toFixed(1)}s — AI helper online` });
     this.persist(id);
   }
 
   /** Load a model for chat (used when user picks it as helper). */
   async ensureModel(id: string): Promise<void> {
-    if (this.activeId === id && this.engine) return;
-    // Switch the resident helper engine to the picked model.
-    if (this.engine && typeof this.engine.reload === "function") {
-      const st = this.states.get(id);
-      this.progressTarget = id;
-      if (st) this.set(id, { status: "loading", detail: "Switching helper model…" });
-      const t0 = performance.now();
-      try {
-        await this.engine.reload(id, [MOBILE_CHAT_OPTS]);
-      } catch (e) {
-        const message = modelErrorMessage(e);
-        if (st) this.set(id, { status: "error", detail: message });
-        throw new Error(message);
-      }
-      this.activeId = id;
-      if (st) {
-        this.set(id, { status: "ready", progress: 1, cached: true, downloadedMB: st.spec.sizeMB, detail: `Ready in ${((performance.now() - t0) / 1000).toFixed(1)}s — AI helper online` });
-        this.persist(id);
-      }
-      return;
+    if (this.activeId === id && getSharedEngine()) return;
+    const st = this.states.get(id);
+    this.progressTarget = id;
+    if (st) this.set(id, { status: "loading", detail: "Switching helper model…" });
+    const t0 = performance.now();
+    try {
+      // The shared broker reload()s in place when another model is resident —
+      // never a second engine next to it.
+      await ensureSharedModels([id], { create: this.sharedCreate(id) });
+    } catch (e) {
+      const message = modelErrorMessage(e);
+      if (st) this.set(id, { status: "error", detail: message });
+      throw new Error(message);
     }
-    await this.precacheModel(id, { keepResident: true });
+    this.activeId = id;
+    if (st) {
+      this.set(id, { status: "ready", progress: 1, cached: true, downloadedMB: st.spec.sizeMB, detail: `Ready in ${((performance.now() - t0) / 1000).toFixed(1)}s — AI helper online` });
+      this.persist(id);
+    }
   }
 
   cancel() {
@@ -574,9 +581,7 @@ class WebLLMManager {
    * so ensureModel()/precache reloads on demand afterwards.
    */
   async releaseGPU(): Promise<void> {
-    const engine = this.engine;
     const id = this.activeId;
-    this.engine = null;
     this.activeId = null;
     if (id) {
       this.set(id, {
@@ -585,12 +590,7 @@ class WebLLMManager {
         detail: "GPU handed to another module — reloads on demand",
       });
     }
-    if (!engine) return;
-    try {
-      await engine.unload?.();
-    } catch {
-      /* engine may already be gone */
-    }
+    await releaseSharedEngine();
   }
 
   resume(id?: string) {
@@ -647,30 +647,35 @@ class WebLLMManager {
 
   /* ── chat ── */
   async chat(messages: ChatMsg[], onToken?: (t: string) => void, maxTokens = 512, temperature = 0.7, stop?: string[]): Promise<string> {
-    if (!this.engine || !this.activeId) throw new Error("On-device model is still downloading. Use OpenRouter for now.");
-    const engine = this.engine;
-    const stream = await engine.chat.completions.create({
-      messages,
-      stream: true,
-      temperature,
-      max_tokens: maxTokens,
-      ...(stop ? { stop } : {}),
-    });
-    let full = "";
-    for await (const chunk of stream) {
-      const delta = chunk?.choices?.[0]?.delta?.content ?? chunk?.choices?.[0]?.message?.content ?? "";
-      if (delta) {
-        full += delta;
-        onToken?.(delta);
+    const engine = getSharedEngine() as any;
+    if (!engine || !this.activeId) throw new Error("On-device model is still downloading. Use OpenRouter for now.");
+    beginSharedRequest();
+    try {
+      const stream = await engine.chat.completions.create({
+        messages,
+        stream: true,
+        temperature,
+        max_tokens: maxTokens,
+        ...(stop ? { stop } : {}),
+      });
+      let full = "";
+      for await (const chunk of stream) {
+        const delta = chunk?.choices?.[0]?.delta?.content ?? chunk?.choices?.[0]?.message?.content ?? "";
+        if (delta) {
+          full += delta;
+          onToken?.(delta);
+        }
       }
+      if (!full) {
+        // Non-stream fallback shape
+        const res = await engine.chat.completions.create({ messages, temperature: 0.7, max_tokens: maxTokens, ...(stop ? { stop } : {}) });
+        full = res?.choices?.[0]?.message?.content ?? "";
+        if (full) onToken?.(full);
+      }
+      return full;
+    } finally {
+      endSharedRequest();
     }
-    if (!full) {
-      // Non-stream fallback shape
-      const res = await engine.chat.completions.create({ messages, temperature: 0.7, max_tokens: maxTokens, ...(stop ? { stop } : {}) });
-      full = res?.choices?.[0]?.message?.content ?? "";
-      if (full) onToken?.(full);
-    }
-    return full;
   }
 
   async storageEstimate(): Promise<{ usageMB: number; quotaMB: number } | null> {
