@@ -23,7 +23,7 @@ import {
   resetRelayPipeline,
   seedRelayPipeline,
 } from "../lib/questionPipeline";
-import { loadAISettings, loadAskedPrompts, loadOpenRouterKey, loadSubjectFacts, recordPrompt, recordQuestionFact, saveAISettings, saveOpenRouterKey, loadQuestionHistory, saveQuestionHistory } from "../lib/storage";
+import { loadAISettings, loadAskedPrompts, loadOpenRouterKey, loadSubjectFacts, recordPrompt, recordQuestionFact, saveAISettings, saveOpenRouterKey, loadQuestionHistory, saveQuestionHistory, clearQuestionMemory } from "../lib/storage";
 import { QUESTION_ASPECTS, factKeyForQuestion } from "../lib/quizGeneration";
 import { findSemanticDuplicateNonBlocking } from "@/shared/embeddings";
 import { BackgroundAssets } from "@/shared/backgroundAssets";
@@ -294,12 +294,16 @@ export function useAI() {
       const generated = await generateOneWithOpenRouter(apiKey, settings.openRouterModel, subject, difficulty, research, exclude, shift, false, steer);
       if (await findSemanticDuplicateNonBlocking(generated.prompt, exclude.slice(-12))) {
         const retry = await generateOneWithOpenRouter(apiKey, settings.openRouterModel, subject, difficulty, research, exclude, shift + 1, false, { ...steer, answerHint: (shift + 1) % 4 });
+        // Fresh state per question: drop all older question memory, then keep
+        // only this question's records.
+        clearQuestionMemory();
         recordPrompt(retry.prompt);
         const retryFactKey = factKeyForQuestion(subject, retry.options[retry.answer]);
         retry.factKey = retryFactKey;
         recordQuestionFact(subject, retryFactKey);
         return retry;
       }
+      clearQuestionMemory();
       recordPrompt(generated.prompt);
       const factKey = factKeyForQuestion(subject, generated.options[generated.answer]);
       generated.factKey = factKey;
@@ -373,6 +377,9 @@ export function useAI() {
         generated = await generateOneWithOpenRouter(apiKey, settings.openRouterModel, subject, difficulty, research, exclude, shift, false, steer);
       }
 
+      // Fresh state per question: drop all older question memory (history,
+      // dedup prompts, fact memory), then keep only this question's records.
+      clearQuestionMemory();
       recordPrompt(generated.prompt);
       const factKey = factKeyForQuestion(subject, generated.options[generated.answer]);
       generated.factKey = factKey;

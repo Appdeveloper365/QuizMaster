@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { HISTORY_LIMIT, loadQuestionHistory, loadAskedPrompts, recordPrompt } from "./storage";
+import { HISTORY_LIMIT, loadQuestionHistory, loadAskedPrompts, recordPrompt, recordQuestionFact, loadSubjectFacts, saveQuestionHistory, clearQuestionMemory } from "./storage";
 
 // A minimal QuestionHistoryItem shape is enough for storage round-trips.
 const makeItem = (prompt: string, at = Date.now()) =>
@@ -60,5 +60,34 @@ describe("SageStrike: cross-session dedup", () => {
     const seen = loadAskedPrompts();
     expect(seen.length).toBeLessThanOrEqual(50);
     expect(seen.includes("Prompt 79")).toBe(true);
+  });
+});
+
+describe("SageStrike: clearQuestionMemory", () => {
+  it("wipes history, asked prompts and fact memory in one call", () => {
+    saveQuestionHistory([makeItem("Old question")]);
+    recordPrompt("Old prompt");
+    recordQuestionFact("Biology", "biology|mitochondria");
+    expect(loadQuestionHistory()).toHaveLength(1);
+    expect(loadAskedPrompts()).toContain("Old prompt");
+    expect(loadSubjectFacts("Biology")).toContain("biology|mitochondria");
+
+    clearQuestionMemory();
+
+    expect(loadQuestionHistory()).toEqual([]);
+    expect(loadAskedPrompts()).toEqual([]);
+    expect(loadSubjectFacts("Biology")).toEqual([]);
+    expect(localStorage.getItem("sagestrike.questionHistory.v1")).toBeNull();
+    expect(localStorage.getItem("sagestrike.askedPrompts.v1")).toBeNull();
+    expect(localStorage.getItem("sagestrike.questionFacts.v1")).toBeNull();
+  });
+
+  it("keeps records written after the clear (fresh-state-per-question flow)", () => {
+    recordPrompt("Question 1");
+    clearQuestionMemory();
+    recordPrompt("Question 2");
+    recordQuestionFact("Space", "space|moon");
+    expect(loadAskedPrompts()).toEqual(["Question 2"]);
+    expect(loadSubjectFacts("Space")).toEqual(["space|moon"]);
   });
 });

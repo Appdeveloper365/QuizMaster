@@ -35,7 +35,7 @@ import { buildExtractiveFallback } from "./extractive";
 import { noteTiming, nowMs, recentTimings, type StageTiming } from "./genTiming";
 import type { InternetResearch } from "./internetResearch";
 import { QUESTION_ASPECTS, factKeyForQuestion, type QuestionSteer } from "./quizGeneration";
-import { loadAskedPrompts, loadSubjectFacts, recordPrompt, recordQuestionFact } from "./storage";
+import { loadAskedPrompts, loadSubjectFacts, recordPrompt, recordQuestionFact, clearQuestionMemory } from "./storage";
 import { findSemanticDuplicate, findSemanticDuplicateNonBlocking } from "@/shared/embeddings";
 
 /** Base number of pipeline slots: the question on screen + one pre-generated. */
@@ -251,8 +251,12 @@ export function advanceToNext(): Question | null {
   slots.unshift(promotedSlot);
   syncSlotCount();
 
-  // Persist the promoted question's prompt + fact for dedup.
+  // Persist the promoted question's prompt + fact for dedup. Fresh state per
+  // question: drop all older question memory first, then keep only this one.
+  // (Background refills record WITHOUT clearing — they must not wipe the
+  // currently-served question's records.)
   const promoted = promotedSlot.question!;
+  clearQuestionMemory();
   recordPrompt(promoted.prompt);
   const factKey = factKeyForQuestion(pipelineSubject, promoted.options[promoted.answer]);
   promoted.factKey = factKey;
@@ -531,6 +535,8 @@ export async function seedRelayPipeline(params: RelayParams): Promise<Question> 
     throw lastError ?? new Error("The local model could not generate a question.");
   }
 
+  // Fresh state per question: the seeded first question starts a clean store.
+  clearQuestionMemory();
   recordPrompt(question.prompt);
   const factKey = factKeyForQuestion(params.subject, question.options[question.answer]);
   question.factKey = factKey;

@@ -142,6 +142,19 @@ export function recordPrompt(prompt: string): void {
 const FACT_MEMORY_KEY = "sagestrike.questionFacts.v1";
 export const FACT_MEMORY_LIMIT = 200;
 
+/** Delete ALL persisted question memory: history, asked-prompt dedup and
+ *  fact memory. Called automatically whenever a new question is delivered to
+ *  the player, so the stores never grow beyond the current question. The
+ *  caller re-records the fresh question right after, so the history UI and
+ *  repeat mode keep working with exactly one entry. */
+export function clearQuestionMemory(): void {
+  try {
+    localStorage.removeItem(HISTORY_KEY);
+    localStorage.removeItem(PROMPT_DEDUP_KEY);
+    localStorage.removeItem(FACT_MEMORY_KEY);
+  } catch { /* best-effort — storage can be unavailable */ }
+}
+
 interface QuestionFactRecord {
   subject: string;
   key: string;
