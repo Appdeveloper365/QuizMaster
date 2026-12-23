@@ -46,8 +46,11 @@ if File.exist?(storyboard_path)
     puts 'patch-ba-plugin: storyboard already points at QMBridgeViewController'
   elsif sb.include?('customClass="CAPBridgeViewController"')
     patched = sb.sub('customClass="CAPBridgeViewController"', 'customClass="QMBridgeViewController"')
-    # The VC lives in the App module, not the Capacitor module.
-    patched = patched.sub('customModule="Capacitor"', 'customModule="$(PRODUCT_MODULE_NAME)"')
+    # The VC lives in the App target's module. NOTE: build settings like
+    # $(PRODUCT_MODULE_NAME) are NOT expanded in compiled storyboards — the
+    # literal string ends up in the class name and instantiation fails (black
+    # screen). Use the concrete module name ("App").
+    patched = patched.sub('customModule="Capacitor"', 'customModule="App"')
     File.write(storyboard_path, patched)
     puts 'patch-ba-plugin: storyboard now uses QMBridgeViewController'
   else
