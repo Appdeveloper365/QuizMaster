@@ -62,6 +62,30 @@ else
   puts 'patch-ba-plugin: WARNING — Main.storyboard not found'
 end
 
+# ── 1c. Register the plugin in capacitor.config.json's packageClassList ──
+# Capacitor's auto-registration (CapacitorBridge.registerPlugins) only loads
+# classes listed there — without this entry every BackgroundAssets call
+# rejects with "not implemented" and the pack download never starts.
+# Idempotent plain-text edit; never re-serialize the JSON.
+config_path = File.join(APP_DIR, 'App', 'capacitor.config.json')
+if File.exist?(config_path)
+  cfg = File.read(config_path)
+  if cfg.include?('"BackgroundAssetsPlugin"')
+    puts 'patch-ba-plugin: capacitor.config.json already lists BackgroundAssetsPlugin'
+  elsif (m = cfg.match(/"packageClassList"\s*:\s*\[/))
+    patched = cfg.sub(m[0]) { "#{m[0]}\n\t\t\"BackgroundAssetsPlugin\"," }
+    File.write(config_path, patched)
+    puts 'patch-ba-plugin: added BackgroundAssetsPlugin to packageClassList'
+  else
+    # No packageClassList yet — insert one after the "ios" block's closing brace.
+    patched = cfg.sub(/\n\}\s*\z/) { ",\n\t\"packageClassList\": [\n\t\t\"BackgroundAssetsPlugin\"\n\t]\n}\n" }
+    File.write(config_path, patched)
+    puts 'patch-ba-plugin: created packageClassList with BackgroundAssetsPlugin'
+  end
+else
+  puts 'patch-ba-plugin: WARNING — capacitor.config.json not found'
+end
+
 # ── 2. Info.plist: managed asset pack keys ──
 # Plain string insertion — REXML/CFPropertyList re-serialization mangles the
 # whitespace of every key/value in this plist.
