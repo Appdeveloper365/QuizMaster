@@ -59,6 +59,14 @@ export function hasActiveSharedRequests(): boolean {
   return activeRequests > 0;
 }
 
+/** True while a model load/teardown is in flight (engine creation, reload or
+ *  release). The foreground re-validation must not touch the engine during a
+ *  load: interleaving a resetChat()/reload() with CreateMLCEngine or
+ *  unload() is exactly the kind of GPU-process churn that blanks the page. */
+export function isSharedEngineBusy(): boolean {
+  return loading !== null;
+}
+
 /** Record a load/teardown failure. GPU-process-level errors mark the engine
  *  as needing a full page restart — the only reliable recovery in WKWebView,
  *  where a dead GPU process makes requestAdapter() return null forever. */
@@ -199,10 +207,16 @@ export async function ensureSharedModels(
  * (Home-button backgrounding can have iOS reclaim GPU memory). Silently
  * reloads from cache when the engine was lost; never throws, and never
  * touches the engine while a generation is in flight.
+ *
+ * Returns true when the engine survived (or was restored), false when it is
+ * gone for good (GPU process died) — callers can then surface "Restart AI
+ * engine" instead of leaving the user with a model that silently never comes
+ * back.
  */
-export async function revalidateSharedEngine(): Promise<SharedEngine | null> {
-  if (!engine || engineModels.length === 0) return null;
-  if (activeRequests > 0) return engine;
+export async function revalidateSharedEngine(): Promise<boolean> {
+  if (!engine || engineModels.length === 0) return true; // nothing resident — nothing to fix
+  if (activeRequests > 0) return true; // a live generation proves the GPU works
+  if (loading) return true; // a load/teardown is in flight — do not interleave
   const models = [...engineModels];
   try {
     // Touch the GPU state without decoding a token: `resetChat()` clears the
@@ -215,19 +229,19 @@ export async function revalidateSharedEngine(): Promise<SharedEngine | null> {
         setTimeout(() => reject(new Error("revalidate timeout")), 6000),
       ),
     ]);
-    return engine;
+    return true;
   } catch {
-    if (!(await waitForIdleRequests())) return engine;
+    if (!(await waitForIdleRequests())) return true;
     try {
       await (engine as any).reload(models, models.map(() => SHARED_CHAT_OPTS));
-      return engine;
+      return true;
     } catch {
       // reload() failed too: the GPU process is gone. requestAdapter() will
       // keep returning null until the page reloads — flag it so the UI can
       // offer "Restart AI engine" instead of a load that can never succeed.
       engineBroken = true;
       await releaseSharedEngine();
-      return null;
+      return false;
     }
   }
 }
@@ -235,10 +249,20 @@ export async function revalidateSharedEngine(): Promise<SharedEngine | null> {
 // When the user leaves the app (Home button) and comes back, iOS may have
 // reclaimed the GPU process. Silently restore the engine from cache so the
 // model is available again without the user having to reload it manually.
+//
+// The engine handle is only swapped out when revalidation actually fails, and
+// a failure sets the broken flag so the UI offers "Restart AI engine". Losing
+// the engine handle WITHOUT flagging it is what used to happen after a
+// backgrounded session: the model lingered in the GPU process while the app
+// believed nothing was loaded, and later loads could not obtain an adapter
+// ("WebGPU unavailable") until the app happened to restart.
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && engine) {
-      void revalidateSharedEngine();
+      void revalidateSharedEngine().catch(() => {
+        // revalidate never rejects, but a defensive catch keeps a rejection
+        // from becoming an unhandled error in the console.
+      });
     }
   });
 }

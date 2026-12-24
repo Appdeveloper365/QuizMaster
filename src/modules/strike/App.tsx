@@ -139,7 +139,6 @@ export default function App({ onBack }: AppProps) {
   const feedback = session?.status === "feedback";
   const lost = session?.status === "lost";
   const provider = ai.settings.provider;
-  const { currentModel, nextModel, nextStatus, nextError } = ai.pipelineStatus();
 
   return (
     <div className="mini-app sage-app">
@@ -274,24 +273,6 @@ export default function App({ onBack }: AppProps) {
                     Restart AI engine
                   </button>
                 )}
-                {/* Relay pipeline status */}
-                <div className="mini-pipeline-status">
-                  <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "4px" }}>Relay pipeline</div>
-                  <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "12px" }}>
-                      <span style={{ color: currentModel ? "#34d399" : "#94a3b8" }}>{currentModel ? "●" : "○"}</span>
-                      <span>Current: {currentModel ?? "—"}</span>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "12px" }}>
-                      <span style={{ color: nextModel ? "#34d399" : nextStatus === "generating" ? "#fbbf24" : "#94a3b8" }}>
-                        {nextStatus === "generating" ? "↻" : nextModel ? "●" : "○"}
-                      </span>
-                      <span>Next: {nextModel ?? "—"} ({nextStatus})</span>
-                    </div>
-                    {nextError && <span style={{ fontSize: "11px", color: "#f87171" }}>{nextError}</span>}
-                  </div>
-                </div>
-                <p className="mini-note">One resident model · Q1 shown now · Q2 generated behind the scenes · shown when Q1 is answered.</p>
               </div>
             )}
 

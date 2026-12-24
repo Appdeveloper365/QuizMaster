@@ -27,7 +27,7 @@ import { loadAISettings, loadAskedPrompts, loadOpenRouterKey, loadSubjectFacts, 
 import { QUESTION_ASPECTS, factKeyForQuestion } from "../lib/quizGeneration";
 import { findSemanticDuplicateNonBlocking } from "@/shared/embeddings";
 import { BackgroundAssets } from "@/shared/backgroundAssets";
-import { isSharedEngineBroken, clearSharedEngineBroken } from "@/shared/webllmEngine";
+import { isSharedEngineBroken, clearSharedEngineBroken, isSharedEngineReady } from "@/shared/webllmEngine";
 import type { AIProgress, AIProvider, AISettings, Difficulty, HintResult, Question, QuestionHistoryItem } from "../types";
 
 interface NetworkInformation { saveData?: boolean; effectiveType?: string; }
@@ -54,6 +54,28 @@ export function useAI() {
   const [engineBroken, setEngineBroken] = useState(() => isSharedEngineBroken());
 
   useEffect(() => { saveAISettings(settings); }, [settings]);
+
+  // Keep the UI in sync with the shared engine after foreground returns.
+  // The broker revalidates the engine on visibilitychange; when that
+  // revalidation fails (GPU process gone) it sets the broken flag — refresh
+  // the local state so the "Restart AI engine" button appears instead of the
+  // app silently believing the model is still loaded.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      // Give the broker's own revalidate a moment to finish, then sync.
+      window.setTimeout(() => {
+        setEngineBroken(isSharedEngineBroken());
+        if (isSharedEngineReady([settings.webllmModel])) {
+          setProgress((prev) =>
+            prev.status === "ready" ? prev : { status: "ready", progress: 1, text: "Ready on this device · persistent cache active", model: settings.webllmModel }
+          );
+        }
+      }, 1200);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [settings.webllmModel]);
 
   // Surface Apple Background Assets pack download progress (iOS 26+): the
   // native plugin streams fractions per model; relay them into the progress
