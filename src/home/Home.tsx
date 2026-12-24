@@ -88,10 +88,6 @@ export function Home({ onEnter }: { onEnter: (id: string) => void }) {
         <h1 className="quizhome-title">
           Pick your <span>quiz arena</span>
         </h1>
-        <p className="quizhome-sub">
-          One app, {MODULES.length} independent modules. Each runs in its own self-contained shell with its own design system,
-          AI providers and storage — switch between them without disturbing the other.
-        </p>
       </div>
 
       <div className="quizhome-cache">
@@ -109,7 +105,7 @@ export function Home({ onEnter }: { onEnter: (id: string) => void }) {
       </div>
 
       <p className="quizhome-foot">
-        Each module shares the same QuizMaster package but loads its own styles and logic in isolation. Select a module to launch it.
+        Select a module to launch it.
       </p>
     </div>
   );
