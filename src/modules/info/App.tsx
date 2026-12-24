@@ -10,7 +10,7 @@ import {
   SECURITY,
   TERMS_OF_USE,
 } from "../../lib/legal";
-import { APP_PWA_URL, PRIVACY_POLICY_URL } from "../../lib/appUrls";
+import { PRIVACY_POLICY_URL } from "../../lib/appUrls";
 
 interface AppInfoProps {
   onBack?: () => void;
@@ -42,10 +42,6 @@ export default function AppInfo({ onBack }: AppInfoProps) {
 
         <div className="qminfo-docs">
           <Doc title="App description" body={APP_DESCRIPTION} />
-          <Doc
-            title="Application PWA URL"
-            body={<p><a href={APP_PWA_URL}>{APP_PWA_URL}</a></p>}
-          />
           <Doc
             title="Privacy Policy URL"
             body={<p><a href={PRIVACY_POLICY_URL}>{PRIVACY_POLICY_URL}</a></p>}
