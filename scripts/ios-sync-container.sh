@@ -2,7 +2,7 @@
 # ios-sync-container.sh — runs INSIDE the node:22-bookworm container (see
 # scripts/ios-sync.sh). Kept as a file so shell quoting stays sane.
 set -e
-apt-get update -qq && apt-get install -y -qq ruby-full build-essential git >/dev/null 2>&1
+apt-get update -qq && apt-get install -y -qq ruby-full build-essential git python3 >/dev/null 2>&1
 gem install --no-document cocoapods >/dev/null 2>&1
 mv /usr/local/bin/pod /usr/local/bin/pod-bin 2>/dev/null || true
 printf '#!/bin/bash\nexec /usr/local/bin/pod-bin --allow-root "$@"\n' > /usr/local/bin/pod
@@ -26,6 +26,10 @@ ruby scripts/patch-ios-scenes.rb ios/App
 # into the Xcode target + Info.plist. Idempotent.
 cp plugins/quizmaster-background-assets/ios/Sources/BackgroundAssetsPlugin.swift ios/App/App/
 ruby scripts/patch-ba-plugin.rb ios/App
+# Re-attach the Background Assets downloader extension + BAAppGroupID.
+# `cap sync` regenerates project.pbxproj and strips them otherwise, which
+# makes AssetPackManager trap (EXC_BREAKPOINT) on real iOS 26 devices.
+python3 scripts/patch-ba-extension.py ios/App
 # Manual App Store signing, scoped to the App target (CLI flags would leak
 # into the Pods targets, which reject provisioning profiles).
 if [ -n "${QM_TEAM_ID:-}" ] && [ -n "${QM_PROFILE:-}" ]; then

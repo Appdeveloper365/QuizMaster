@@ -1,5 +1,3 @@
-import type { ChatCompletionMessageParam } from "@mlc-ai/web-llm";
-
 /**
  * Shared on-device WebLLM engine broker.
  *
@@ -51,6 +49,9 @@ export function hasActiveSharedRequests(): boolean {
  * engine is resident. The next load rebuilds from cache.
  */
 export async function releaseSharedEngine(): Promise<void> {
+  // Never tear down a live engine under an in-flight generation (a failed
+  // model switch or GPU-probe retry must not kill the active request's model).
+  if (activeRequests > 0) return;
   const current = engine;
   engine = null;
   engineModels = [];
@@ -61,6 +62,16 @@ export async function releaseSharedEngine(): Promise<void> {
   } catch {
     // Engine may already be gone (GPU process restarted); nothing to free.
   }
+}
+
+/** Wait for active generations to drain before swapping/reloading the engine. */
+async function waitForIdleRequests(timeoutMs = 30_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (activeRequests > 0) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return true;
 }
 
 export interface EnsureModelsOptions {
@@ -91,6 +102,11 @@ export async function ensureSharedModels(
   }
 
   const run = async (): Promise<SharedEngine | null> => {
+    // A reload/build can evict the weights out from under a live generation
+    // on iOS WKWebView (GPU-process crash). Drain active requests first.
+    if (!(await waitForIdleRequests())) {
+      throw new Error("A local AI generation is still in progress — wait a moment and try again.");
+    }
     if (engine && !isSharedEngineReady(target)) {
       // Same engine, different model set: reload in place instead of
       // allocating a second engine next to it.
@@ -127,23 +143,19 @@ export async function revalidateSharedEngine(): Promise<SharedEngine | null> {
   if (activeRequests > 0) return engine;
   const models = [...engineModels];
   try {
-    // Touch the engine: if the GPU process died, this rejects or hangs.
+    // Touch the GPU state without decoding a token: `resetChat()` clears the
+    // KV cache and rejects/hangs if iOS reclaimed the GPU process. Running a
+    // real completion here on every foreground return can itself trigger the
+    // jetsam kill it is trying to detect.
     await Promise.race([
-      (engine as any).chat.completions.create(
-        {
-          model: models[0],
-          messages: [{ role: "user", content: "ok" }] as ChatCompletionMessageParam[],
-          max_tokens: 1,
-          temperature: 0,
-        },
-        undefined,
-      ),
+      (engine as any).resetChat(),
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("revalidate timeout")), 8000),
+        setTimeout(() => reject(new Error("revalidate timeout")), 6000),
       ),
     ]);
     return engine;
   } catch {
+    if (!(await waitForIdleRequests())) return engine;
     try {
       await (engine as any).reload(models, models.map(() => SHARED_CHAT_OPTS));
       return engine;

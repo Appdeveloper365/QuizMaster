@@ -1,5 +1,5 @@
 import type { AISettings, Profile, QuestionHistoryItem } from "../types";
-import { getStrikeDefaultModelId } from "./modelConfig";
+import { getStrikeDefaultModelId, isIOSPlatform, STRIKE_IOS_MODEL_ID } from "./modelConfig";
 
 const PROFILE_KEY = "sagestrike.profile.v1";
 const SETTINGS_KEY = "sagestrike.ai.v1";
@@ -61,6 +61,18 @@ export function loadAISettings(): AISettings {
     }
     if (saved.webllmModel === DEFAULT_AI_SETTINGS.webllmModel) {
       saved.webllmModel = platformDefault;
+    }
+    // HARD iOS ceiling: even an explicitly customized model must not exceed
+    // what WKWebView can hold — loading 4B on iOS gets the page jetsam-killed.
+    // Keep the SAME allowed set as BrainForge so both modules share one engine
+    // without a model swap (see forge/lib/store.ts).
+    const IOS_SAFE_MODELS = new Set([
+      "Qwen3.5-0.8B-q4f16_1-MLC",
+      "Qwen3-1.7B-q4f16_1-MLC",
+      "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+    ]);
+    if (isIOSPlatform() && saved.webllmModel && !IOS_SAFE_MODELS.has(saved.webllmModel)) {
+      saved.webllmModel = STRIKE_IOS_MODEL_ID;
     }
     return saved;
   } catch {

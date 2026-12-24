@@ -110,9 +110,9 @@ export default function PrecachePanel({ compact = false, onChanged }: { compact?
         <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold", !webllm.webgpuProbed ? "bg-white/5 text-white/60" : webllm.webgpu ? "bg-emerald-400/10 text-emerald-300" : "bg-rose-400/10 text-rose-300")}>
           <Cpu className="h-3.5 w-3.5" /> {!webllm.webgpuProbed ? "Checking WebGPU…" : webllm.webgpu ? "WebGPU ready" : "WebGPU not supported"}
         </span>
-        {webllm.isSafari && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 font-semibold" title={webllm.isIOS ? "iPhone/iPad Safari — only small models are safe (iOS memory limits)" : "macOS Safari — WebLLM works on Safari 26+"}>
-            <Zap className="h-3.5 w-3.5" /> Safari{webllm.isIOS ? " · small models only" : ""}
+        {(webllm.isIOS || webllm.isSafari) && (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 font-semibold" title={webllm.isIOS ? "iPhone/iPad — only small models are safe (iOS memory limits)" : "macOS Safari — WebLLM works on Safari 26+"}>
+            <Zap className="h-3.5 w-3.5" /> {webllm.isIOS ? "iOS · small models only" : "Safari"}
           </span>
         )}
         <span className="inline-flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 font-semibold">

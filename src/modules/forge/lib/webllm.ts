@@ -1,7 +1,7 @@
 import type { ChatMsg, ModelSpec, ModelState, PrecacheStatus } from "./types";
 import { getBundledModels } from "@/shared/bundled";
 import { buildAppConfigWithPacks, isPackInstalled } from "@/shared/backgroundAssets";
-import { isIOSPlatform } from "@/modules/strike/lib/modelConfig";
+import { IOS_SAFE_MODEL_MB, isIOSPlatform } from "@/modules/strike/lib/modelConfig";
 import {
   getSharedEngine,
   ensureSharedModels,
@@ -37,9 +37,12 @@ function modelErrorMessage(error: unknown): string {
    runs there — no separate build needed. Two caveats drive the gating:
    · `navigator.gpu` can exist even when WebGPU is unusable (older OS,
      GPU process disabled), so support is confirmed with a real adapter probe.
-   · iOS/iPadOS Safari enforces a hard per-tab memory ceiling and silently
-     kills tabs that exceed it — only small models are safe there. */
-const IOS_SAFE_MODEL_MB = 1000; // 0.8B + 1.7B builds only
+   · iOS/iPadOS WKWebView enforces a hard per-process memory ceiling and
+     silently kills the WebContent/GPU process that exceeds it — only small
+     models (≤ IOS_SAFE_MODEL_MB) are safe there. Crucially, the Capacitor
+     WKWebView user agent has NO "Safari" token, so gating on `isSafari`
+     leaves every model unrestricted inside the TestFlight app. Gate on
+     `isIOS` instead. */
 
 function detectSafari(): { safari: boolean; ios: boolean } {
   if (typeof navigator === "undefined") return { safari: false, ios: false };
@@ -196,9 +199,11 @@ class WebLLMManager {
 
   /** True when the current device/browser cannot safely load this model. */
   private isUnsafeOnDevice(spec: ModelSpec): boolean {
-    // iOS/iPadOS Safari silently kills tabs that exceed its per-tab memory
-    // ceiling — only the small builds are safe there.
-    return this.isIOS && this.isSafari && spec.sizeMB > IOS_SAFE_MODEL_MB;
+    // iOS/iPadOS (both Safari and the TestFlight WKWebView) kills the
+    // WebContent/GPU process when WebLLM exceeds its memory ceiling — only
+    // the ≤1 GB builds are safe. Do NOT require `isSafari`: WKWebView's UA
+    // omits the "Safari" token, which disabled this guard in the native app.
+    return this.isIOS && spec.sizeMB > IOS_SAFE_MODEL_MB;
   }
 
   /** Public wrapper for UI hints — true when this model is unsafe here. */
@@ -208,8 +213,11 @@ class WebLLMManager {
 
   /** User-facing reason WebGPU models are unavailable on this browser. */
   private unsupportedDetail(): string {
+    if (this.isIOS) {
+      return "WebGPU not available — cloud AI will be used on this iPhone/iPad.";
+    }
     return this.isSafari
-      ? "WebGPU not available — Safari 26+ on Apple Silicon or a recent iOS device is required. Cloud AI will be used."
+      ? "WebGPU not available — Safari 26+ on Apple Silicon is required. Cloud AI will be used."
       : "WebGPU not available — cloud AI will be used";
   }
 
@@ -415,7 +423,7 @@ class WebLLMManager {
       if (this.isUnsafeOnDevice(m) && this.states.get(m.id)?.status !== "ready") {
         this.set(m.id, {
           status: "unsupported",
-          detail: "Too large for iPhone/iPad Safari — iOS may close the tab. Use a smaller model or cloud AI.",
+          detail: "Too large for iPhone/iPad — iOS may close the app. Use a smaller model or cloud AI.",
         });
       }
     }
@@ -462,6 +470,8 @@ class WebLLMManager {
       }
     } else {
       for (const id of strongIds) {
+        const spec = MODELS.find((m) => m.id === id)!;
+        if (this.isUnsafeOnDevice(spec)) continue;
         const st = this.states.get(id);
         if (st && st.status === "idle") {
           this.set(id, { status: "queued", detail: "Strong model — downloads on first use (low-memory device)" });
@@ -507,7 +517,7 @@ class WebLLMManager {
     if (st.status === "ready") return;
     if (!this.webgpu) throw new Error(this.unsupportedDetail());
     if (this.isUnsafeOnDevice(st.spec)) {
-      throw new Error("This model is too large for iPhone/iPad Safari — iOS may close the tab. Choose a smaller model or use cloud AI.");
+      throw new Error("This model is too large for iPhone/iPad — iOS may close the app. Choose a smaller model or use cloud AI.");
     }
 
     this.progressTarget = id;
@@ -549,6 +559,9 @@ class WebLLMManager {
   async ensureModel(id: string): Promise<void> {
     if (this.activeId === id && getSharedEngine()) return;
     const st = this.states.get(id);
+    if (st && this.isUnsafeOnDevice(st.spec)) {
+      throw new Error("This model is too large for iPhone/iPad — iOS may close the app. Choose a smaller model or use cloud AI.");
+    }
     this.progressTarget = id;
     if (st) this.set(id, { status: "loading", detail: "Switching helper model…" });
     const t0 = performance.now();
