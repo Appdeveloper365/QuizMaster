@@ -14,6 +14,7 @@ import {
   ensureSharedModels,
   beginSharedRequest,
   endSharedRequest,
+  hasActiveSharedRequests,
 } from "@/shared/webllmEngine";
 
 export const WEBLLM_MODELS = [
@@ -136,6 +137,27 @@ export function supportsWebGPU() {
 async function ensureGPUAvailable(onProgress?: (progress: number, text: string) => void): Promise<void> {
   const gpu = (navigator as any).gpu;
   if (!gpu) return; // supportsWebGPU() already gates the callers
+
+  // A resident engine that answers resetChat() IS living proof the WebGPU
+  // device works — skip the raw requestAdapter() probe entirely. On iOS
+  // WKWebView a second requestAdapter() can return null while the shared
+  // engine holds the device, which made SageStrike tear down a perfectly
+  // healthy engine (e.g. the one BrainForge loaded) and then report
+  // "WebGPU unavailable" even though the GPU was fine.
+  const resident = getSharedEngine();
+  if (resident) {
+    if (hasActiveSharedRequests()) return; // a live generation proves the GPU works
+    try {
+      await Promise.race([
+        (resident as any).resetChat(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("health probe timeout")), 6000)),
+      ]);
+      return;
+    } catch {
+      // Engine is wedged (GPU process died) — fall through to release + probe.
+    }
+  }
+
   const probe = () => gpu.requestAdapter().then((a: unknown) => a != null);
   if (await probe().catch(() => false)) return;
   onProgress?.(0, "GPU is busy — freeing it from other AI modules…");
