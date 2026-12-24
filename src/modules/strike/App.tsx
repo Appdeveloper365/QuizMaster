@@ -255,15 +255,13 @@ export default function App({ onBack }: AppProps) {
 
             {provider === "webllm" && (
               <div className="mini-prov-panel">
-                {ai.progress.status === "ready" ? (
-                  <p className="mini-ok">WebLLM ready</p>
-                ) : ai.progress.status === "loading" ? (
+                {ai.progress.status === "loading" ? (
                   <p className="mini-note"><LoaderCircle size={13} className="animate-spin inline" /> Downloading & caching model… {Math.round(ai.progress.progress * 100)}%</p>
                 ) : ai.progress.status === "unsupported" ? (
                   <p className="mini-note">WebGPU unavailable here — use OpenRouter instead.</p>
-                ) : (
+                ) : ai.progress.status === "idle" ? (
                   <button className="mini-btn" onClick={() => void ai.preload(ai.settings.webllmModel).catch(() => undefined)}>Load WebLLM model</button>
-                )}
+                ) : null}
                 {ai.progress.status === "error" && ai.engineBroken && (
                   <button
                     className="mini-btn"
