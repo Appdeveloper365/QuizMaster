@@ -257,7 +257,7 @@ export default function App({ onBack }: AppProps) {
             {provider === "webllm" && (
               <div className="mini-prov-panel">
                 {ai.progress.status === "ready" ? (
-                  <p className="mini-ok">WebLLM ready · {ai.progress.model.split("-")[0]} {ai.progress.model.split("-")[1]}</p>
+                  <p className="mini-ok">WebLLM ready</p>
                 ) : ai.progress.status === "loading" ? (
                   <p className="mini-note"><LoaderCircle size={13} className="animate-spin inline" /> Downloading & caching model… {Math.round(ai.progress.progress * 100)}%</p>
                 ) : ai.progress.status === "unsupported" ? (
@@ -291,7 +291,7 @@ export default function App({ onBack }: AppProps) {
                     {nextError && <span style={{ fontSize: "11px", color: "#f87171" }}>{nextError}</span>}
                   </div>
                 </div>
-                <p className="mini-note">Relay pipeline: one resident model · many sources · Q1 shown now · Q2 generated behind the scenes · shown when Q1 is answered.</p>
+                <p className="mini-note">One resident model · Q1 shown now · Q2 generated behind the scenes · shown when Q1 is answered.</p>
               </div>
             )}
 
