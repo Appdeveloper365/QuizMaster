@@ -203,6 +203,9 @@ export default function App({ onBack }: { onBack?: () => void }) {
 
   async function chooseWebLLM() {
     updateSettings({ ...settingsRef.current, provider: "webllm" });
+    // Adopt the shared engine whenever it serves a model this module offers
+    // (e.g. the one SageStrike loaded) — only force a load when nothing
+    // usable is resident, so module switches never churn the GPU weights.
     if (webllm.readyModelId) {
       setNotice("WebLLM is ready.");
       return;

@@ -144,6 +144,14 @@ async function waitForIdleRequests(timeoutMs = 30_000): Promise<boolean> {
 export interface EnsureModelsOptions {
   /** Builds a fresh engine when none is resident yet. */
   create: (modelIds: string[]) => Promise<SharedEngine>;
+  /**
+   * Optional veto on swapping the resident model set: return false when the
+   * wanted models are NOT actually available to this caller (e.g. their
+   * weights are not on this device) and the current models should stay
+   * resident instead of being reloaded away. Ignored when nothing is
+   * resident (nothing to protect) or the caller must create an engine.
+   */
+  canSwap?: (resident: string[], wanted: string[]) => boolean | Promise<boolean>;
 }
 
 /**
@@ -176,7 +184,15 @@ export async function ensureSharedModels(
     }
     if (engine && !isSharedEngineReady(target)) {
       // Same engine, different model set: reload in place instead of
-      // allocating a second engine next to it.
+      // allocating a second engine next to it. But first give the caller a
+      // chance to veto the swap — a reload churns the full weight set
+      // through the GPU, and on iOS the caller may not even have the wanted
+      // model's weights on device (Background Assets pack missing), in
+      // which case the reload would fail and evict a model that WAS usable.
+      if (opts.canSwap) {
+        const allowed = await Promise.resolve(opts.canSwap(getSharedEngineModels(), target)).catch(() => true);
+        if (!allowed) return engine;
+      }
       try {
         await (engine as any).reload(target, target.map(() => SHARED_CHAT_OPTS));
         engineModels = [...target];

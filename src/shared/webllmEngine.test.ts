@@ -142,4 +142,40 @@ describe("Shared WebLLM engine broker", () => {
     expect(stale.unload).toHaveBeenCalledTimes(2); // retried before create
     expect(getSharedEngine()).toBe(fresh);
   });
+
+  it("honors a canSwap veto: keeps the resident model instead of reloading away", async () => {
+    const engine = fakeEngine();
+    await ensureSharedModels(["model-a"], { create: async () => engine });
+
+    // Caller vetoed the swap (e.g. the wanted model's weights are not on
+    // this device): no reload, no unload — the resident engine is returned.
+    const canSwap = vi.fn(async () => false);
+    const result = await ensureSharedModels(["model-b"], { create: async () => engine, canSwap });
+    expect(result).toBe(engine);
+    expect(canSwap).toHaveBeenCalledWith(["model-a"], ["model-b"]);
+    expect(engine.reload).not.toHaveBeenCalled();
+    expect(engine.unload).not.toHaveBeenCalled();
+  });
+
+  it("reloads in place when canSwap allows it", async () => {
+    const engine = fakeEngine();
+    await ensureSharedModels(["model-a"], { create: async () => engine });
+
+    const canSwap = vi.fn(async () => true);
+    await ensureSharedModels(["model-b"], { create: async () => engine, canSwap });
+    expect(canSwap).toHaveBeenCalledWith(["model-a"], ["model-b"]);
+    expect(engine.reload).toHaveBeenCalledWith(["model-b"], expect.any(Array));
+  });
+
+  it("never consults canSwap when nothing is resident or the model already matches", async () => {
+    const canSwap = vi.fn(async () => false);
+    const engine = fakeEngine();
+    // Nothing resident: canSwap is irrelevant (create must run).
+    await ensureSharedModels(["model-a"], { create: async () => engine, canSwap });
+    expect(canSwap).not.toHaveBeenCalled();
+    // Wanted model already resident: fast path, no veto consultation.
+    await ensureSharedModels(["model-a"], { create: async () => engine, canSwap });
+    expect(canSwap).not.toHaveBeenCalled();
+    expect(engine.reload).not.toHaveBeenCalled();
+  });
 });

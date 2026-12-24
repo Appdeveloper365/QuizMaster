@@ -573,13 +573,71 @@ class WebLLMManager {
     this.persist(id);
   }
 
-  /** Load a model for chat (used when user picks it as helper). */
-  async ensureModel(id: string): Promise<void> {
+  /**
+   * Load a model for chat (used when user picks it as helper).
+   *
+   * Mirrors doPrecache's adoption rule: when the shared engine already
+   * serves a model BrainForge offers, ADOPT it instead of reloading away.
+   * An in-place reload() churns ~1 GB of weights through the GPU on every
+   * module switch — exactly the lag (and the iOS GPU-process kills) the
+   * shared broker was built to avoid. A reload only happens when the
+   * resident model is NOT one BrainForge can chat with, or when the user
+   * explicitly picks a different model in Settings.
+   */
+  async ensureModel(id: string, opts: { explicit?: boolean } = {}): Promise<void> {
     if (this.activeId === id && getSharedEngine()) return;
     const st = this.states.get(id);
     if (st && this.isUnsafeOnDevice(st.spec)) {
       throw new Error("This model is too large for iPhone/iPad — iOS may close the app. Choose a smaller model or use cloud AI.");
     }
+
+    // Adoption path: the shared engine serves a model this module offers.
+    // Skipped for explicit picks — when the user chose a model in Settings,
+    // that choice wins over whatever happens to be resident.
+    const residentModels = opts.explicit ? [] : getSharedEngineModels();
+    const adoptable = residentModels.find((mid) => MODELS.some((m) => m.id === mid));
+    if (adoptable && adoptable !== id) {
+      // Weights for the resident model may not be reachable from this module
+      // (e.g. it shipped as a Background Assets pack on iOS). Only adopt it
+      // when it is actually loadable here — otherwise fall through to the
+      // normal load path, which delivers the wanted model first.
+      let usable = true;
+      if (isIOSPlatform()) {
+        usable = (await isPackInstalled(adoptable).catch(() => false)) || (await getBundledModels()).has(adoptable);
+      }
+      if (usable) {
+        const previousId = this.activeId;
+        this.activeId = adoptable;
+        // The wanted model stays marked as downloaded/queued (not "ready") —
+        // it loads on demand if the user explicitly picks it in Settings.
+        if (st && st.status !== "queued" && st.status !== "downloading" && st.status !== "loading") {
+          this.set(id, {
+            status: "idle",
+            progress: 0,
+            detail: st.cached ? "Downloaded — loads instantly on demand" : "GPU is serving the other module's model",
+          });
+        }
+        if (previousId && previousId !== adoptable) {
+          const prev = this.states.get(previousId);
+          if (prev && prev.status === "ready") {
+            this.set(previousId, {
+              status: "idle",
+              progress: 0,
+              detail: prev.cached ? "Downloaded — loads instantly on demand" : "GPU is serving the other module's model",
+            });
+          }
+        }
+        this.set(adoptable, {
+          status: "ready",
+          progress: 1,
+          cached: true,
+          detail: "Ready — shared with the other module",
+        });
+        this.persist(adoptable);
+        return;
+      }
+    }
+
     this.progressTarget = id;
     if (st) this.set(id, { status: "loading", detail: "Switching helper model…" });
     const t0 = performance.now();

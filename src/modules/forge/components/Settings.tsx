@@ -60,7 +60,7 @@ export default function Settings(p: Props) {
     p.onSettings({ ...s, webllmModel: id });
     setLoadingModel(id);
     try {
-      await webllm.ensureModel(id);
+      await webllm.ensureModel(id, { explicit: true });
       p.onToast("Helper model loaded");
     } catch (e: any) {
       p.onToast(e?.message ?? "Could not load model");
