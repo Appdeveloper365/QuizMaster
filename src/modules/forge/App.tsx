@@ -265,11 +265,11 @@ export default function App({ onBack }: { onBack?: () => void }) {
           )}
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-          <button onClick={chooseWebLLM} disabled={modelBusy} className={cn("min-h-12 rounded-2xl border px-2 text-sm font-bold transition active:scale-[0.98] disabled:opacity-60", settings.provider === "webllm" ? "border-[#89987d] bg-white text-[#263024]" : "border-[#dedfdc] bg-[#eceee7] text-[#777d73]")}>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button onClick={chooseWebLLM} disabled={modelBusy} className={cn("min-h-10 rounded-xl border px-2 text-sm font-extrabold transition active:scale-[0.98] disabled:opacity-60", settings.provider === "webllm" ? "border-transparent bg-[#3c4a35] text-white shadow-[0_2px_10px_rgba(60,74,53,0.35)]" : "border-[#dedfdc] bg-white text-[#777d73]")}>
             {modelBusy ? "Loading WebLLM..." : "WebLLM"}
           </button>
-          <button onClick={chooseOpenRouter} className={cn("min-h-12 rounded-2xl border px-2 text-sm font-bold transition active:scale-[0.98]", settings.provider === "openrouter" ? "border-[#89987d] bg-white text-[#263024]" : "border-[#dedfdc] bg-[#eceee7] text-[#777d73]")}>
+          <button onClick={chooseOpenRouter} className={cn("min-h-10 rounded-xl border px-2 text-sm font-extrabold transition active:scale-[0.98]", settings.provider === "openrouter" ? "border-transparent bg-[#3c4a35] text-white shadow-[0_2px_10px_rgba(60,74,53,0.35)]" : "border-[#dedfdc] bg-white text-[#777d73]")}>
             OpenRouter
           </button>
         </div>
@@ -281,24 +281,24 @@ export default function App({ onBack }: { onBack?: () => void }) {
             onChange={(e) => updateSettings({ ...settingsRef.current, openrouterKey: e.target.value.trim(), provider: "openrouter" })}
             placeholder="Paste OpenRouter API key"
             autoComplete="off"
-            className="mt-3 min-h-12 w-full rounded-2xl border border-[#dedfdc] bg-white px-4 text-base text-[#252a22] placeholder:text-[#9b9f96]"
+            className="mt-2 min-h-11 w-full rounded-xl border border-[#dedfdc] bg-white px-4 text-base text-[#252a22] placeholder:text-[#9b9f96]"
           />
         )}
 
-        <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="mt-2 grid grid-cols-4 gap-1.5">
           {LEVELS.map((item) => (
             <button
               key={item.id}
               onClick={() => setDifficulty(item.id)}
               aria-pressed={difficulty === item.id}
-              className={cn("min-h-12 rounded-2xl px-3 text-sm font-extrabold transition active:scale-[0.98]", difficulty === item.id ? "bg-[#dce6d2] text-[#263024]" : "bg-[#eceee7] text-[#888e83]")}
+              className={cn("min-h-9 rounded-lg px-1 text-[13px] font-extrabold transition active:scale-[0.98]", difficulty === item.id ? "bg-[#263024] text-white shadow-[0_2px_8px_rgba(38,48,36,0.3)]" : "bg-[#eceee7] text-[#777d73]")}
             >
               {item.label}
             </button>
           ))}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={refreshMemoryNow}
