@@ -19,6 +19,17 @@ let engine: SharedEngine | null = null;
 let engineModels: string[] = [];
 let loading: Promise<SharedEngine | null> | null = null;
 let activeRequests = 0;
+/** An engine whose unload() failed: its weights may still occupy the GPU
+ *  process even though the broker no longer references it. Kept so the next
+ *  load can retry the teardown instead of leaking the weights (the app would
+ *  show "not loaded" while the GPU still felt the model, and a new engine
+ *  could not obtain an adapter). */
+let orphanedEngine: SharedEngine | null = null;
+
+/** Drain budget before force-releasing: a normal generation finishes in
+ *  seconds; a zombie (timed-out) completion must not pin the GPU forever. */
+const RELEASE_DRAIN_MS = 5_000;
+const FORCE_DRAIN_MS = 2_000;
 
 export function getSharedEngine(): SharedEngine | null {
   return engine;
@@ -47,21 +58,51 @@ export function hasActiveSharedRequests(): boolean {
 /**
  * Release the shared engine (and its GPU memory). Safe to call when no
  * engine is resident. The next load rebuilds from cache.
+ *
+ * If generations are in flight the release waits briefly for them to drain,
+ * then interrupts anything still stuck and releases anyway — a GPU that stays
+ * busy is exactly the state the caller is trying to escape, and silently
+ * no-oping here left the weights resident while the app believed it was free.
  */
-export async function releaseSharedEngine(): Promise<void> {
-  // Never tear down a live engine under an in-flight generation (a failed
-  // model switch or GPU-probe retry must not kill the active request's model).
-  if (activeRequests > 0) return;
+export async function releaseSharedEngine(
+  drainMs = RELEASE_DRAIN_MS,
+  forceMs = FORCE_DRAIN_MS,
+): Promise<void> {
+  if (activeRequests > 0) {
+    if (!(await waitForIdleRequests(drainMs))) {
+      // Still busy: stop any zombie generation inside the engine, then give
+      // it a short final grace period before tearing down regardless.
+      try { await (engine as any)?.interruptGenerate?.(); } catch { /* engine may be idle */ }
+      await waitForIdleRequests(forceMs);
+    }
+  }
   const current = engine;
   engine = null;
   engineModels = [];
   loading = null;
-  if (!current) return;
+  if (!current) {
+    await reclaimOrphanedEngine();
+    return;
+  }
   try {
     await current.unload();
+    orphanedEngine = null;
   } catch {
-    // Engine may already be gone (GPU process restarted); nothing to free.
+    // unload() failed (GPU process wedged by a zombie generation, or it
+    // already died): remember the handle so the next load retries the
+    // teardown instead of leaking the weights behind the app's back.
+    orphanedEngine = current;
   }
+}
+
+/** Retry tearing down an engine whose unload() failed earlier. Called before
+ *  building a new engine so a lingering handle cannot block the GPU adapter. */
+export async function reclaimOrphanedEngine(): Promise<void> {
+  const zombie = orphanedEngine;
+  if (!zombie) return;
+  orphanedEngine = null;
+  try { await (zombie as any).interruptGenerate?.(); } catch { /* noop */ }
+  try { await zombie.unload(); } catch { /* give up on this handle */ }
 }
 
 /** Wait for active generations to drain before swapping/reloading the engine. */
@@ -120,6 +161,9 @@ export async function ensureSharedModels(
       }
     }
     if (!engine) {
+      // A previously failed teardown may still hold the GPU adapter — retry
+      // its unload before allocating a second engine next to it.
+      await reclaimOrphanedEngine();
       engine = await opts.create(target);
       engineModels = [...target];
     }

@@ -5,15 +5,18 @@ import {
   ensureSharedModels,
   getSharedEngine,
   hasActiveSharedRequests,
+  reclaimOrphanedEngine,
   releaseSharedEngine,
 } from "./webllmEngine";
 
-function fakeEngine() {
+function fakeEngine(overrides: Record<string, unknown> = {}) {
   return {
     reload: vi.fn(async () => {}),
     unload: vi.fn(async () => {}),
     resetChat: vi.fn(async () => {}),
+    interruptGenerate: vi.fn(async () => {}),
     chat: { completions: { create: vi.fn(async () => ({})) } },
+    ...overrides,
   } as any;
 }
 
@@ -54,13 +57,72 @@ describe("Shared WebLLM engine broker", () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
-  it("never unloads a live engine when a release is requested mid-generation", async () => {
+  it("waits briefly for an in-flight generation, then unloads the engine", async () => {
     const engine = fakeEngine();
     await ensureSharedModels(["model-a"], { create: async () => engine });
 
     beginSharedRequest();
-    await releaseSharedEngine();
+    const releasing = releaseSharedEngine(50, 50);
+    await new Promise((r) => setTimeout(r, 80));
+    // Still draining — no teardown yet.
     expect(engine.unload).not.toHaveBeenCalled();
     expect(getSharedEngine()).toBe(engine);
+
+    endSharedRequest();
+    await releasing;
+    expect(engine.unload).toHaveBeenCalledTimes(1);
+    expect(getSharedEngine()).toBeNull();
+  });
+
+  it("interrupts and force-releases a stuck (zombie) generation", async () => {
+    const engine = fakeEngine();
+    await ensureSharedModels(["model-a"], { create: async () => engine });
+
+    beginSharedRequest(); // never ends — simulates a wedged completion
+    await releaseSharedEngine(30, 30);
+    expect(engine.interruptGenerate).toHaveBeenCalled();
+    expect(engine.unload).toHaveBeenCalledTimes(1);
+    expect(getSharedEngine()).toBeNull();
+  });
+
+  it("remembers an engine whose unload() failed and retries it on reclaim", async () => {
+    let failUnload = true;
+    const engine = fakeEngine({
+      unload: vi.fn(async () => {
+        if (failUnload) throw new Error("gpu process wedged");
+      }),
+    });
+    await ensureSharedModels(["model-a"], { create: async () => engine });
+
+    await releaseSharedEngine();
+    expect(getSharedEngine()).toBeNull();
+    expect(engine.unload).toHaveBeenCalledTimes(1);
+
+    // The failed teardown left the handle orphaned; the next load retries it
+    // so the weights cannot linger behind the app's back.
+    failUnload = false;
+    await reclaimOrphanedEngine();
+    expect(engine.unload).toHaveBeenCalledTimes(2);
+    // Orphan cleared — a second reclaim is a no-op.
+    await reclaimOrphanedEngine();
+    expect(engine.unload).toHaveBeenCalledTimes(2);
+  });
+
+  it("reclaims an orphan before building a replacement engine", async () => {
+    let failUnload = true;
+    const stale = fakeEngine({
+      unload: vi.fn(async () => {
+        if (failUnload) throw new Error("gpu process wedged");
+      }),
+    });
+    await ensureSharedModels(["model-a"], { create: async () => stale });
+    await releaseSharedEngine();
+
+    failUnload = false;
+    const fresh = fakeEngine();
+    const create = vi.fn(async () => fresh);
+    await ensureSharedModels(["model-b"], { create });
+    expect(stale.unload).toHaveBeenCalledTimes(2); // retried before create
+    expect(getSharedEngine()).toBe(fresh);
   });
 });

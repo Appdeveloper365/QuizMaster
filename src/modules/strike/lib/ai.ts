@@ -10,6 +10,7 @@ import {
   getSharedEngineModels,
   isSharedEngineReady,
   releaseSharedEngine,
+  reclaimOrphanedEngine,
   ensureSharedModels,
   beginSharedRequest,
   endSharedRequest,
@@ -139,10 +140,13 @@ async function ensureGPUAvailable(onProgress?: (progress: number, text: string) 
   if (await probe().catch(() => false)) return;
   onProgress?.(0, "GPU is busy — freeing it from other AI modules…");
   // One shared engine for the whole app: releasing it frees the GPU device
-  // for whoever asks next (weights stay cached, reload is instant).
+  // for whoever asks next (weights stay cached, reload is instant). Also
+  // retry any teardown that failed earlier — a lingering engine holds the
+  // adapter even though the app believes nothing is loaded.
+  await reclaimOrphanedEngine();
   await releaseSharedEngine();
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
     if (await probe().catch(() => false)) return;
   }
   throw new Error(
