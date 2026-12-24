@@ -265,6 +265,15 @@ export default function App({ onBack }: AppProps) {
                 ) : (
                   <button className="mini-btn" onClick={() => void ai.preload(ai.settings.webllmModel).catch(() => undefined)}>Load WebLLM model</button>
                 )}
+                {ai.progress.status === "error" && ai.engineBroken && (
+                  <button
+                    className="mini-btn"
+                    title="The AI engine hit a GPU error. Restarting reloads the app and restores the local model."
+                    onClick={() => window.location.reload()}
+                  >
+                    Restart AI engine
+                  </button>
+                )}
                 {/* Relay pipeline status */}
                 <div className="mini-pipeline-status">
                   <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "4px" }}>Relay pipeline</div>

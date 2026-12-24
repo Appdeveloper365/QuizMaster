@@ -19,6 +19,10 @@ let engine: SharedEngine | null = null;
 let engineModels: string[] = [];
 let loading: Promise<SharedEngine | null> | null = null;
 let activeRequests = 0;
+/** Set when a GPU-related failure suggests the WebGPU process itself died:
+ *  requestAdapter() then returns null until the page reloads, so the UI must
+ *  offer a restart instead of pretending another load attempt can succeed. */
+let engineBroken = false;
 /** An engine whose unload() failed: its weights may still occupy the GPU
  *  process even though the broker no longer references it. Kept so the next
  *  load can retry the teardown instead of leaking the weights (the app would
@@ -53,6 +57,20 @@ export function endSharedRequest(): void {
 }
 export function hasActiveSharedRequests(): boolean {
   return activeRequests > 0;
+}
+
+/** Record a load/teardown failure. GPU-process-level errors mark the engine
+ *  as needing a full page restart — the only reliable recovery in WKWebView,
+ *  where a dead GPU process makes requestAdapter() return null forever. */
+export function noteSharedEngineFailure(err: unknown): void {
+  const text = String(err instanceof Error ? err.message : err);
+  if (/compatible gpu|webgpu|gpu process|adapter|context lost/i.test(text)) engineBroken = true;
+}
+export function isSharedEngineBroken(): boolean {
+  return engineBroken;
+}
+export function clearSharedEngineBroken(): void {
+  engineBroken = false;
 }
 
 /**
@@ -204,6 +222,10 @@ export async function revalidateSharedEngine(): Promise<SharedEngine | null> {
       await (engine as any).reload(models, models.map(() => SHARED_CHAT_OPTS));
       return engine;
     } catch {
+      // reload() failed too: the GPU process is gone. requestAdapter() will
+      // keep returning null until the page reloads — flag it so the UI can
+      // offer "Restart AI engine" instead of a load that can never succeed.
+      engineBroken = true;
       await releaseSharedEngine();
       return null;
     }

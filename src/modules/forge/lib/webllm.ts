@@ -4,6 +4,7 @@ import { buildAppConfigWithPacks, isPackInstalled } from "@/shared/backgroundAss
 import { IOS_SAFE_MODEL_MB, isIOSPlatform } from "@/modules/strike/lib/modelConfig";
 import {
   getSharedEngine,
+  getSharedEngineModels,
   ensureSharedModels,
   releaseSharedEngine,
   beginSharedRequest,
@@ -524,11 +525,28 @@ class WebLLMManager {
     this.set(id, { status: "downloading", progress: 0, detail: "Starting background download…" });
     const t0 = performance.now();
 
-    // Never build a second engine next to the resident one: two sets of
-    // weights + KV cache in the GPU process is what intermittently killed
-    // WebGPU on iOS. If the shared engine is busy with a different model,
-    // just make sure the weights are on disk and mark it load-on-demand.
-    if (getSharedEngine() && this.activeId && this.activeId !== id) {
+    // Never build a second engine next to the resident one, and never reload
+    // it away from a model another module is using: in-place reloads churn
+    // ~1 GB of weights through the GPU on every module switch, which is what
+    // killed the WebGPU process on iOS (the model then "lingered" in the GPU
+    // process while the app could no longer load it). Instead:
+    //  • engine already serves a model this module offers -> adopt it (zero
+    //    reloads when switching between SageStrike and BrainForge);
+    //  • engine serves something else -> keep weights cached, load on demand.
+    const residentModels = getSharedEngineModels();
+    if (residentModels.length > 0) {
+      const adoptable = residentModels.find((mid) => MODELS.some((m) => m.id === mid));
+      if (adoptable && this.activeId !== adoptable) {
+        this.activeId = adoptable;
+        this.set(adoptable, {
+          status: "ready",
+          progress: 1,
+          cached: true,
+          detail: "Ready — shared with the other module",
+        });
+        this.persist(adoptable);
+      }
+      if (this.activeId === id) return; // this model is the active helper
       const cached = await this.checkCache(id).catch(() => false);
       this.set(id, {
         status: "queued",

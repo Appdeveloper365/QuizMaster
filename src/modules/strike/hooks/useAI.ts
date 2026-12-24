@@ -27,6 +27,7 @@ import { loadAISettings, loadAskedPrompts, loadOpenRouterKey, loadSubjectFacts, 
 import { QUESTION_ASPECTS, factKeyForQuestion } from "../lib/quizGeneration";
 import { findSemanticDuplicateNonBlocking } from "@/shared/embeddings";
 import { BackgroundAssets } from "@/shared/backgroundAssets";
+import { isSharedEngineBroken, clearSharedEngineBroken } from "@/shared/webllmEngine";
 import type { AIProgress, AIProvider, AISettings, Difficulty, HintResult, Question, QuestionHistoryItem } from "../types";
 
 interface NetworkInformation { saveData?: boolean; effectiveType?: string; }
@@ -48,6 +49,9 @@ export function useAI() {
   const [error, setError] = useState("");
   const [generationType, setGenerationType] = useState<GenerationType>("new");
   const loadingRef = useRef(false);
+  /** True when the shared engine hit a GPU-process-level failure: another
+   *  load cannot succeed until the page restarts (offer "Restart AI engine"). */
+  const [engineBroken, setEngineBroken] = useState(() => isSharedEngineBroken());
 
   useEffect(() => { saveAISettings(settings); }, [settings]);
 
@@ -135,9 +139,12 @@ export function useAI() {
     setProgress({ status: "loading", progress: 0, text: "Checking the local model cache…", model });
     try {
       await loadWebLLM(models, (value, text) => setProgress({ status: value >= 1 ? "ready" : "loading", progress: value, text, model }));
+      clearSharedEngineBroken();
+      setEngineBroken(false);
       setProgress({ status: "ready", progress: 1, text: "Ready on this device · persistent cache active", model });
     } catch (caught) {
       const message = getErrorMessage(caught, "The local model could not be loaded.");
+      setEngineBroken(isSharedEngineBroken());
       setProgress({ status: "error", progress: 0, text: message, model });
       setError(message);
       throw new Error(message);
@@ -455,6 +462,7 @@ export function useAI() {
     setRememberKey,
     saveKeyNow,
     progress,
+    engineBroken,
     preload,
     busy,
     generationStage,

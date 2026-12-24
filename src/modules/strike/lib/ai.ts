@@ -15,6 +15,7 @@ import {
   beginSharedRequest,
   endSharedRequest,
   hasActiveSharedRequests,
+  noteSharedEngineFailure,
 } from "@/shared/webllmEngine";
 
 export const WEBLLM_MODELS = [
@@ -154,7 +155,11 @@ async function ensureGPUAvailable(onProgress?: (progress: number, text: string) 
       ]);
       return;
     } catch {
-      // Engine is wedged (GPU process died) — fall through to release + probe.
+      // The engine looks wedged. Do NOT destroy it here: the load path
+      // (ensureSharedModels) tries an in-place reload first and only releases
+      // if that also fails. Releasing up-front tore down engines that were
+      // merely busy, and left the GPU probe failing behind them.
+      return;
     }
   }
 
@@ -172,8 +177,8 @@ async function ensureGPUAvailable(onProgress?: (progress: number, text: string) 
     if (await probe().catch(() => false)) return;
   }
   throw new Error(
-    "WebGPU is unavailable right now — another app feature may be holding the GPU, or the system is low on memory. " +
-    "Close other AI modules (e.g. BrainForge), restart the app, and try again. Cloud providers work meanwhile."
+    "WebGPU is unavailable right now — the system may have reclaimed the GPU after switching modules. " +
+    "Tap Restart AI engine (or reopen the app) to restore it; cloud providers work meanwhile."
   );
 }
 
@@ -280,6 +285,13 @@ async function createEngineWithBackend(
 export async function loadWebLLM(models: string | string[], onProgress: (progress: number, text: string) => void) {
   const wanted = Array.isArray(models) ? [...new Set(models)] : [models];
   if (!supportsWebGPU()) throw new Error("WebGPU is unavailable on this device or browser. Use OpenRouter, or the offline hint bank instead.");
+  // Already resident with the wanted models? Done — no pack check, no GPU
+  // probe, no reload. Checking this FIRST keeps module switches instant and
+  // avoids depending on the native Background Assets bridge on the happy path.
+  if (webLLMReady(wanted)) {
+    onProgress(1, "Model is already loaded and ready");
+    return;
+  }
   // iOS: make sure the model's Background Assets pack is installed before the
   // engine tries to load it. When the pack is present the engine reads weights
   // from the same-origin /_ba-models/ path (via buildAppConfigWithPacks) —
@@ -367,6 +379,7 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
   try {
     await loadingPromise;
   } catch (error) {
+    noteSharedEngineFailure(error);
     await releaseSharedEngine();
     throw error;
   } finally {

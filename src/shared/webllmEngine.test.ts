@@ -2,9 +2,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   beginSharedRequest,
   endSharedRequest,
+  clearSharedEngineBroken,
   ensureSharedModels,
   getSharedEngine,
   hasActiveSharedRequests,
+  isSharedEngineBroken,
+  noteSharedEngineFailure,
   reclaimOrphanedEngine,
   releaseSharedEngine,
 } from "./webllmEngine";
@@ -106,6 +109,20 @@ describe("Shared WebLLM engine broker", () => {
     // Orphan cleared — a second reclaim is a no-op.
     await reclaimOrphanedEngine();
     expect(engine.unload).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks the engine broken only for GPU-process failures, and clears on demand", () => {
+    clearSharedEngineBroken();
+    noteSharedEngineFailure(new Error("Unable to find a compatible GPU"));
+    expect(isSharedEngineBroken()).toBe(true);
+    clearSharedEngineBroken();
+    expect(isSharedEngineBroken()).toBe(false);
+    // Non-GPU errors must NOT trip the restart path.
+    noteSharedEngineFailure(new Error("The model pack could not be downloaded"));
+    expect(isSharedEngineBroken()).toBe(false);
+    noteSharedEngineFailure("WebGPU context lost");
+    expect(isSharedEngineBroken()).toBe(true);
+    clearSharedEngineBroken();
   });
 
   it("reclaims an orphan before building a replacement engine", async () => {

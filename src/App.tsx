@@ -32,9 +32,26 @@ const TITLES: Record<ModuleId | "home", string> = {
 };
 
 export default function App() {
-  const [moduleId, setModuleId] = useState<ModuleId | null>(E2E_AUTO_OPEN_SAGE ? "sage" : null);
+  // Remember which module is open so an in-place "Restart AI engine" page
+  // reload lands back in the same module (and re-runs its model preload).
+  const [moduleId, setModuleId] = useState<ModuleId | null>(() => {
+    if (E2E_AUTO_OPEN_SAGE) return "sage";
+    try {
+      const saved = sessionStorage.getItem("qm.module");
+      return saved === "sage" || saved === "forge" || saved === "info" ? (saved as ModuleId) : null;
+    } catch {
+      return null;
+    }
+  });
   const moduleIdRef = useRef<ModuleId | null>(null);
   moduleIdRef.current = moduleId;
+
+  useEffect(() => {
+    try {
+      if (moduleId) sessionStorage.setItem("qm.module", moduleId);
+      else sessionStorage.removeItem("qm.module");
+    } catch { /* private contexts */ }
+  }, [moduleId]);
 
   useEffect(() => {
     const key = moduleId ?? "home";
