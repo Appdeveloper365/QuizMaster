@@ -278,6 +278,20 @@ async function createEngineWithBackend(
         ids.map(() => MOBILE_CHAT_OPTS),
       ),
   });
+  // iOS: WebLLM caches every file it fetches — including weights served from
+  // an installed Background Assets pack — duplicating gigabytes inside the
+  // WebView's IndexedDB (Settings → Documents & Data). The pack is already
+  // on disk and loads from /_ba-models/ in seconds, so drop the duplicate
+  // cache copy right after load. The engine keeps the weights in GPU memory;
+  // the cache is only consulted on the NEXT load, which re-reads the pack.
+  if (isIOSPlatform()) {
+    const { deleteModelAllInfoInCache } = await import("@mlc-ai/web-llm");
+    for (const id of wanted) {
+      if (await isPackInstalled(id).catch(() => false)) {
+        await deleteModelAllInfoInCache(id, appConfig).catch(() => undefined);
+      }
+    }
+  }
   onProgress(1, "Ready · model artifacts are stored in WebLLM's persistent cache");
 }
 

@@ -296,11 +296,26 @@ class WebLLMManager {
         ...(await buildAppConfigWithPacks(lib.prebuiltAppConfig)),
         ...(isIOSPlatform() ? { cacheBackend: "indexeddb" as const } : {}),
       };
-      return CreateMLCEngine(
+      const engine = await CreateMLCEngine(
         ids,
         { appConfig, initProgressCallback: (report: any) => this.reportProgress(report, progressId) },
         ids.map(() => MOBILE_CHAT_OPTS),
       );
+      // iOS: drop WebLLM's duplicate cache copy for models served from an
+      // installed Background Assets pack — the pack is already on disk and
+      // reloads locally in seconds, so the IndexedDB copy (gigabytes of
+      // "Documents & Data") buys nothing. See strike/lib/ai.ts for details.
+      if (isIOSPlatform()) {
+        const deleteModelAllInfoInCache = lib.deleteModelAllInfoInCache ?? lib.default?.deleteModelAllInfoInCache;
+        if (typeof deleteModelAllInfoInCache === "function") {
+          for (const id of ids) {
+            if (await isPackInstalled(id).catch(() => false)) {
+              await deleteModelAllInfoInCache(id, appConfig).catch(() => undefined);
+            }
+          }
+        }
+      }
+      return engine;
     };
   }
 
