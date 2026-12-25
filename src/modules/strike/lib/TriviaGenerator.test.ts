@@ -29,11 +29,11 @@ describe("TriviaGenerator", () => {
   });
 
   test("should accept on-device MLC model ids", () => {
-    generator.setModel("Qwen3.5-4B-q4f16_1-MLC");
+    generator.setModel("gemma-4-E2B-it-q4f16_1-MLC");
     const model = generator.getCurrentModel();
-    expect(model.id).toBe("Qwen3.5-4B-q4f16_1-MLC");
+    expect(model.id).toBe("gemma-4-E2B-it-q4f16_1-MLC");
     expect(model.provider).toBe("WebLLM");
-    expect(model.webllmModelId).toBe("Qwen3.5-4B-q4f16_1-MLC");
+    expect(model.webllmModelId).toBe("gemma-4-E2B-it-q4f16_1-MLC");
   });
 
   test("should ignore unknown model ids", () => {

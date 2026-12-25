@@ -1,7 +1,7 @@
 import type { ChatMsg, ModelSpec, ModelState, PrecacheStatus } from "./types";
 import { getBundledModels } from "@/shared/bundled";
 import { buildAppConfigWithPacks, isPackInstalled } from "@/shared/backgroundAssets";
-import { IOS_SAFE_MODEL_MB, isIOSPlatform } from "@/modules/strike/lib/modelConfig";
+import { IOS_SAFE_MODEL_MB, IOS_TRIAL_MODEL_IDS, isIOSPlatform } from "@/modules/strike/lib/modelConfig";
 import {
   getSharedEngine,
   getSharedEngineModels,
@@ -13,9 +13,9 @@ import {
 
 /* ─────────────────────────────────────────────────────────────
    WebLLM Precache Helper — on-device AI Assist models.
-   On startup the app prefetches / precaches / preloads fast
-   Qwen 3 / Qwen 3.5 builds in the BACKGROUND (low priority,
-   after first paint) so the AI helper is instant + offline.
+   On startup the app prefetches / precaches / preloads the
+   Gemma family in the BACKGROUND (low priority, after first
+   paint) so the AI helper is instant + offline.
    Weights land in the browser Cache API / IndexedDB on first
    download; later launches load from cache in ~seconds.
    The engine library itself ships in the app bundle (npm
@@ -57,61 +57,36 @@ function detectSafari(): { safari: boolean; ios: boolean } {
 
 export const MODELS: ModelSpec[] = [
   {
-    id: "Qwen3.5-0.8B-q4f16_1-MLC",
-    label: "Qwen 3.5 · 0.8B Turbo",
-    family: "Qwen 3.5",
-    // Bundled inside the app package (bundled-manifest.json).
-    sizeMB: 433,
+    id: "gemma-4-E2B-it-q4f16_1-MLC",
+    label: "Gemma 4 · E2B",
+    family: "Gemma 4",
+    sizeMB: 2700,
     tier: "primary",
-    blurb: "Included in the app — loads instantly with no download.",
+    blurb: "Default — same model SageStrike uses. Downloads on demand.",
   },
   {
-    id: "Qwen3-1.7B-q4f16_1-MLC",
-    label: "Qwen 3 · 1.7B Turbo",
-    family: "Qwen 3",
-    sizeMB: 900,
+    id: "gemma3-1b-it-q4f16_1-MLC",
+    label: "Gemma 3 · 1B Turbo",
+    family: "Gemma 3",
+    sizeMB: 711,
     tier: "primary",
-    blurb: "Fast helper — hints & explanations in <1s on most GPUs. Downloads on demand.",
+    blurb: "Ultra-lightweight — loads instantly, safe on any iPhone.",
   },
   {
-    id: "Qwen2.5-3B-Instruct-q4f16_1-MLC",
-    label: "Qwen 2.5 · 3B Strong",
-    family: "Qwen 2.5",
-    sizeMB: 1600,
+    id: "gemma-2-2b-it-q4f16_1-MLC",
+    label: "Gemma 2 · 2B",
+    family: "Gemma 2",
+    sizeMB: 1400,
     tier: "primary",
-    blurb: "Strong reasoning — best on-device quality for hard / expert rounds. Downloads on demand.",
+    blurb: "Fast helper with solid reasoning. Downloads on demand.",
   },
   {
-    id: "Qwen3.5-4B-q4f16_1-MLC",
-    label: "Qwen 3.5 · 4B Smart",
-    family: "Qwen 3.5",
-    sizeMB: 2400,
-    tier: "primary",
-    blurb: "Default — deeper quiz generation, same model SageStrike uses. Downloads on demand.",
-  },
-  {
-    id: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
-    label: "Qwen 2.5 · 1.5B",
-    family: "Qwen 2.5",
-    sizeMB: 828,
-    tier: "secondary",
-    blurb: "Sharp multilingual reasoning, still very fast. Downloads on demand.",
-  },
-  {
-    id: "Qwen2.5-7B-Instruct-q4f16_1-MLC",
-    label: "Qwen 2.5 · 7B Strong",
-    family: "Qwen 2.5",
-    sizeMB: 4400,
+    id: "gemma-2-9b-it-q4f16_1-MLC",
+    label: "Gemma 2 · 9B Strong",
+    family: "Gemma 2",
+    sizeMB: 6300,
     tier: "strong",
     blurb: "Desktop-grade quality. Auto-precaches on powerful devices.",
-  },
-  {
-    id: "Qwen3.5-9B-q4f16_1-MLC",
-    label: "Qwen 3.5 · 9B Pro",
-    family: "Qwen 3.5",
-    sizeMB: 5200,
-    tier: "pro",
-    blurb: "Desktop-grade. Manual download only (large).",
   },
 ];
 
@@ -202,8 +177,11 @@ class WebLLMManager {
   private isUnsafeOnDevice(spec: ModelSpec): boolean {
     // iOS/iPadOS (both Safari and the TestFlight WKWebView) kills the
     // WebContent/GPU process when WebLLM exceeds its memory ceiling — only
-    // the ≤1 GB builds are safe. Do NOT require `isSafari`: WKWebView's UA
-    // omits the "Safari" token, which disabled this guard in the native app.
+    // the ≤1 GB builds are safe, except the explicit iOS trial models
+    // (IOS_TRIAL_MODEL_IDS) being validated on TestFlight hardware. Do NOT
+    // require `isSafari`: WKWebView's UA omits the "Safari" token, which
+    // disabled this guard in the native app.
+    if (IOS_TRIAL_MODEL_IDS.has(spec.id)) return false;
     return this.isIOS && spec.sizeMB > IOS_SAFE_MODEL_MB;
   }
 

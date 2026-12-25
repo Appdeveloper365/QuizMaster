@@ -9,6 +9,16 @@
  */
 export const IOS_SAFE_MODEL_MB = 1000;
 
+/**
+ * Models deliberately allowed on iOS even though they exceed
+ * IOS_SAFE_MODEL_MB — being trialled on TestFlight hardware (Gemma 4 E2B,
+ * ~2.7 GB). Modern iPhones (A15+, 6 GB RAM) may hold it; if the OS kills
+ * the page on real devices this set is where to revert the exception.
+ */
+export const IOS_TRIAL_MODEL_IDS = new Set<string>([
+  "gemma-4-E2B-it-q4f16_1-MLC",
+]);
+
 export interface AIModel {
   id: string;
   name: string;
@@ -38,13 +48,14 @@ export function isIOSPlatform(): boolean {
 }
 
 /**
- * SageStrike's single on-device model. On iOS the 4B build exceeds the
- * WKWebView memory ceiling (the OS kills the page mid-load), so iOS uses
- * Qwen3-1.7B — which ships as an App Store Background Assets pack and
- * loads from the same-origin /_ba-models/ path without ever touching HuggingFace.
+ * SageStrike's single on-device model. Gemma 4 E2B (MLC q4f16 build) ships
+ * as an App Store Background Assets pack on iOS and loads from the
+ * same-origin /_ba-models/ path without ever touching HuggingFace. It is
+ * ~2.7 GB — above the historical iOS safety limit — so on iOS it runs as a
+ * TestFlight trial (see IOS_TRIAL_MODEL_IDS).
  */
-export const STRIKE_DEFAULT_MODEL_ID = "Qwen3.5-4B-q4f16_1-MLC";
-export const STRIKE_IOS_MODEL_ID = "Qwen3-1.7B-q4f16_1-MLC";
+export const STRIKE_DEFAULT_MODEL_ID = "gemma-4-E2B-it-q4f16_1-MLC";
+export const STRIKE_IOS_MODEL_ID = "gemma-4-E2B-it-q4f16_1-MLC";
 
 export function getStrikeDefaultModelId(): string {
   return isIOSPlatform() ? STRIKE_IOS_MODEL_ID : STRIKE_DEFAULT_MODEL_ID;
@@ -60,6 +71,7 @@ export function isWebLLMModelSafeOnPlatform(
   sizeMB?: number
 ): boolean {
   if (!isIOSPlatform()) return true;
+  if (IOS_TRIAL_MODEL_IDS.has(webllmModelId)) return true;
   if (sizeMB == null) {
     // Unknown size — be conservative: only ids we know are small are allowed.
     const KNOWN_SAFE: Record<string, number> = {
@@ -76,15 +88,15 @@ export function isWebLLMModelSafeOnPlatform(
 
 export const AVAILABLE_MODELS: AIModel[] = [
   {
-    id: "webllm-qwen-3-5-4b",
-    name: "Qwen 3.5 4B (WebLLM)",
+    id: "webllm-gemma-4-e2b",
+    name: "Gemma 4 E2B (WebLLM)",
     provider: "WebLLM",
     description: "On-device AI, fully offline, private",
     isOnline: false,
     maxTokens: 2048,
     temperature: 0.7,
-    webllmModelId: "Qwen3.5-4B-q4f16_1-MLC",
-    sizeMB: 2500
+    webllmModelId: "gemma-4-E2B-it-q4f16_1-MLC",
+    sizeMB: 2700
   },
   {
     id: "openrouter-qwen-3-5-0-8b",
@@ -119,7 +131,7 @@ export const AVAILABLE_MODELS: AIModel[] = [
 ];
 
 // Default model
-export const DEFAULT_MODEL_ID = "webllm-qwen-3-5-4b";
+export const DEFAULT_MODEL_ID = "webllm-gemma-4-e2b";
 
 /**
  * Default model that is safe on the current platform. On iOS the 4B default

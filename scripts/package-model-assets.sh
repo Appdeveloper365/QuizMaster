@@ -22,19 +22,17 @@ PROJECT_DIR="$PWD"
 # (no dots), so the reverse-DNS prefix is hyphen-joined.
 BUNDLE_PREFIX=com-appdeveloper365-quizmaster-models
 
-# iOS-safe tiers per src/modules/forge/lib/webllm.ts (IOS_SAFE_MODEL_MB = 1000).
+# iOS-safe tiers per src/modules/forge/lib/webllm.ts (IOS_SAFE_MODEL_MB = 1000),
+# plus the Gemma 4 E2B trial model (IOS_TRIAL_MODEL_IDS) being validated on
+# TestFlight hardware despite its size.
 IOS_SAFE_IDS=(
-  "Qwen3.5-0.8B-q4f16_1-MLC"
-  "Qwen3-1.7B-q4f16_1-MLC"
+  "gemma-4-E2B-it-q4f16_1-MLC"
 )
 ALL_IDS=(
-  "Qwen3.5-0.8B-q4f16_1-MLC"
-  "Qwen3-1.7B-q4f16_1-MLC"
-  "Qwen2.5-1.5B-Instruct-q4f16_1-MLC"
-  "Qwen2.5-3B-Instruct-q4f16_1-MLC"
-  "Qwen3.5-4B-q4f16_1-MLC"
-  "Qwen2.5-7B-Instruct-q4f16_1-MLC"
-  "Qwen3.5-9B-q4f16_1-MLC"
+  "gemma-4-E2B-it-q4f16_1-MLC"
+  "gemma3-1b-it-q4f16_1-MLC"
+  "gemma-2-2b-it-q4f16_1-MLC"
+  "gemma-2-9b-it-q4f16_1-MLC"
 )
 
 # Collect requested ids.

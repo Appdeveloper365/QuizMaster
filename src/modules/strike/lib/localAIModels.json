@@ -1,6 +1,15 @@
 {
   "models": [
     {
+      "id": "gemma-4-E2B-it-q4f16_1-MLC",
+      "huggingface_url": "https://huggingface.co/mlc-ai/gemma-4-E2B-it-q4f16_1-MLC",
+      "label": "Gemma 4 \u00b7 E2B",
+      "family": "Gemma 4",
+      "sizeMB": 2700,
+      "tier": "primary",
+      "blurb": "Default model - deep quiz generation, same model SageStrike uses"
+    },
+    {
       "id": "gemma-2b-it-q4f16_1-MLC",
       "huggingface_url": "https://huggingface.co/mlc-ai/gemma-2b-it-q4f16_1-MLC",
       "label": "Gemma 2B \u00b7 IT",
@@ -71,60 +80,6 @@
       "sizeMB": 4500,
       "tier": "secondary",
       "blurb": "Proven reliable model - good trivia generation"
-    },
-    {
-      "id": "Qwen3-0.6B-q4f16_1-MLC",
-      "huggingface_url": "https://huggingface.co/mlc-ai/Qwen3-0.6B-q4f16_1-MLC",
-      "label": "Qwen 3 \u00b7 0.6B",
-      "family": "Qwen 3",
-      "sizeMB": 1400,
-      "tier": "primary",
-      "blurb": "Ultra-lightweight - instant answers"
-    },
-    {
-      "id": "Qwen3-1.7B-q4f16_1-MLC",
-      "huggingface_url": "https://huggingface.co/mlc-ai/Qwen3-1.7B-q4f16_1-MLC",
-      "label": "Qwen 3 \u00b7 1.7B",
-      "family": "Qwen 3",
-      "sizeMB": 2000,
-      "tier": "primary",
-      "blurb": "Fast + smart - great for trivia"
-    },
-    {
-      "id": "Qwen3-4B-q4f16_1-MLC",
-      "huggingface_url": "https://huggingface.co/mlc-ai/Qwen3-4B-q4f16_1-MLC",
-      "label": "Qwen 3 \u00b7 4B",
-      "family": "Qwen 3",
-      "sizeMB": 3400,
-      "tier": "primary",
-      "blurb": "Strong reasoning - excellent for hard questions"
-    },
-    {
-      "id": "Qwen3.5-0.8B-q4f16_1-MLC",
-      "huggingface_url": "https://huggingface.co/mlc-ai/Qwen3.5-0.8B-q4f16_1-MLC",
-      "label": "Qwen 3.5 \u00b7 0.8B",
-      "family": "Qwen 3.5",
-      "sizeMB": 1600,
-      "tier": "primary",
-      "blurb": "Latest Qwen - fast generation"
-    },
-    {
-      "id": "Qwen3.5-4B-q4f16_1-MLC",
-      "huggingface_url": "https://huggingface.co/mlc-ai/Qwen3.5-4B-q4f16_1-MLC",
-      "label": "Qwen 3.5 \u00b7 4B",
-      "family": "Qwen 3.5",
-      "sizeMB": 3800,
-      "tier": "primary",
-      "blurb": "Default model - deep quiz generation"
-    },
-    {
-      "id": "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
-      "huggingface_url": "https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
-      "label": "Qwen 2.5 \u00b7 0.5B",
-      "family": "Qwen 2.5",
-      "sizeMB": 945,
-      "tier": "primary",
-      "blurb": "Tiny but powerful - instant load"
     },
     {
       "id": "Phi-3-mini-4k-instruct-q4f16_1-MLC",

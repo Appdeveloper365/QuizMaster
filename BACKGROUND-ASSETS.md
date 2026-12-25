@@ -30,15 +30,15 @@ the locally-served copy. WebLLM cannot tell the difference.
 | Model updates require a new binary (if bundled) | Asset packs update **independently of the app binary** — push a new quantization without App Review |
 | Binary-size pressure if weights are bundled | Initial install stays ~20 MB; packs download separately (200 GB/app hosting headroom) |
 
-> [!IMPORTANT] Scope honestly: the iOS memory gate already caps usable models
+> [!IMPORTANT] Scope honestly: the iOS memory gate caps usable models
 > The app's own logic (`IOS_SAFE_MODEL_MB = 1000` in `webllm.ts`) marks every
-> model over 1 GB as **unsupported on iOS** — so the "bundle the 2.5 GB model"
-> question was never really on the table for iOS. The realistic BA packs are
-> **Qwen 3.5 0.8B (433 MB)** and **Qwen 3 1.7B (900 MB)** — ~1.3 GB total,
-> compressed well under that. BA's win on iOS is therefore *robustness and UX*
-> (persistent, resumable, prefetchable, eviction-proof delivery), not "making
-> a huge model possible". Bigger models (3B–9B) stay on the current
-> download-on-first-use flow for macOS Safari 26+, where they're allowed.
+> model over 1 GB as **unsupported on iOS** — except the explicit trial models
+> in `IOS_TRIAL_MODEL_IDS`. The current BA pack is **Gemma 4 E2B (~2.7 GB)**,
+> deliberately trialled on TestFlight hardware (A15+, 6 GB RAM) despite the
+> limit; revert the exception if devices kill the page. BA's win on iOS is
+> *robustness and UX* (persistent, resumable, prefetchable, eviction-proof
+> delivery). Bigger models stay on the current download-on-first-use flow for
+> macOS Safari 26+, where they're allowed.
 
 > [!NOTE] Android is unaffected
 > Background Assets is Apple-only. Android keeps the current flow (or Play
@@ -71,7 +71,7 @@ Packaged with the included script — `onDemand` policy (app requests
 explicitly; no install-time size declarations needed):
 
 ```bash
-./scripts/package-model-assets.sh --ios-safe   # 0.8B + 1.7B packs
+./scripts/package-model-assets.sh --ios-safe   # Gemma 4 E2B pack
 ```
 
 Generates `ba-packs/<pack-id>.aar` (manifest: `assetPackID`

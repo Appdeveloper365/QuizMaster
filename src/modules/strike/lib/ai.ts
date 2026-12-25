@@ -3,7 +3,7 @@ import { fetchInternetResearch, type InternetResearch } from "./internetResearch
 import { createSingleQuestionMessages, parseSingleQuestion, SINGLE_QUESTION_SCHEMA, type QuestionSteer } from "./quizGeneration";
 import { isBundledModel } from "@/shared/bundled";
 import { buildAppConfigWithPacks, isPackInstalled, refreshInstalledPacks, BackgroundAssets } from "@/shared/backgroundAssets";
-import { isIOSPlatform, IOS_SAFE_MODEL_MB, STRIKE_IOS_MODEL_ID } from "./modelConfig";
+import { isIOSPlatform, IOS_SAFE_MODEL_MB, IOS_TRIAL_MODEL_IDS, STRIKE_IOS_MODEL_ID } from "./modelConfig";
 import { openRouterChat } from "@/shared/openrouter";
 import {
   getSharedEngine,
@@ -19,17 +19,15 @@ import {
 } from "@/shared/webllmEngine";
 
 export const WEBLLM_MODELS = [
-  { id: "Qwen3.5-4B-q4f16_1-MLC", name: "Qwen 3.5 · 4B", note: "Single on-device model · about 2.5 GB GPU memory", badge: "Fast" },
+  { id: "gemma-4-E2B-it-q4f16_1-MLC", name: "Gemma 4 · E2B", note: "Single on-device model · about 2.7 GB download", badge: "Fast" },
 ];
 
-// Single on-device model used for all question generation. Qwen3.5 4B is the
-// newest WebLLM-supported Qwen at a size that stays practical on-device
-// (Qwen3.5 9B needs ~5 GB of GPU memory; 0.8B/2B are too weak for grounded
-// quiz generation). On iOS the 4B build exceeds the WKWebView memory ceiling
-// (the OS kills the page mid-load), so iOS uses the 1.7B model instead —
-// delivered as an App Store Background Assets pack that loads from the
-// same-origin /_ba-models/ path with no HuggingFace dependency.
-export const WEBLLM_FAST_MODEL = isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "Qwen3.5-4B-q4f16_1-MLC";
+// Single on-device model used for all question generation. Gemma 4 E2B is the
+// current WebLLM-supported Gemma at a size that stays practical on-device.
+// On iOS it ships as an App Store Background Assets pack that loads from the
+// same-origin /_ba-models/ path with no HuggingFace dependency; it runs above
+// the historical 1 GB iOS limit as a TestFlight trial (IOS_TRIAL_MODEL_IDS).
+export const WEBLLM_FAST_MODEL = isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "gemma-4-E2B-it-q4f16_1-MLC";
 
 export const OPENROUTER_MODELS = [
   { id: "qwen/qwen3.5-9b", name: "Qwen3.5 9B", note: "Fast, low-latency helper" },
@@ -253,13 +251,14 @@ async function createEngineWithBackend(
   const { CreateMLCEngine } = await import("@mlc-ai/web-llm");
   // iOS: refuse oversize on-device models before the engine can OOM-kill the
   // whole page (the app would just reload to Home). Only small builds
-  // (≤ ~1 GB) fit under the WKWebView memory ceiling.
+  // (≤ ~1 GB) fit under the WKWebView memory ceiling — except the explicit
+  // iOS trial models (IOS_TRIAL_MODEL_IDS) being validated on TestFlight.
   if (isIOSPlatform()) {
-    const oversize = wanted.find((id) => !/0\.5B|0\.6B|0\.8B|-1B|1\.7B/i.test(id));
+    const oversize = wanted.find((id) => !IOS_TRIAL_MODEL_IDS.has(id) && !/0\.5B|0\.6B|0\.8B|-1B|1\.7B/i.test(id));
     if (oversize) {
       throw new Error(
         `${oversize} is too large for iOS (limit ${IOS_SAFE_MODEL_MB} MB) — the system would kill the page. ` +
-        `Use the 1.7B model (delivered via Background Assets) or a cloud provider.`
+        `Use a smaller model or a cloud provider.`
       );
     }
   }
