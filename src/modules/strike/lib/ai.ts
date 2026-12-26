@@ -17,6 +17,9 @@ import {
   endSharedRequest,
   hasActiveSharedRequests,
   noteSharedEngineFailure,
+  setSharedEngineBusyFlag,
+  isModelBusy,
+  SHARED_CHAT_OPTS,
 } from "@/shared/webllmEngine";
 
 export const WEBLLM_MODELS = [
@@ -40,6 +43,23 @@ export const OPENROUTER_MODELS = [
 // SageStrike and BrainForge never hold two engines at once.
 let loadingModels: string[] = [];
 let loadingPromise: Promise<void> | null = null;
+
+/**
+ * True when a model load is already running — the shared broker's in-flight
+ * load/teardown, a restore, or SageStrike's own loadWebLLM. Mirrors
+ * BrainForge's module-level `isModelBusy`: every call site (preload, the
+ * generation pipeline, the model button) consults this BEFORE starting a
+ * load, so two CreateMLCEngine calls can never race into the GPU process
+ * side by side (the double-load crash class on the iPhone 14 Pro Max).
+ */
+export function isStrikeModelBusy(): boolean {
+  return isModelBusy() || loadingPromise !== null;
+}
+
+/** True when the shared engine already serves every wanted model. */
+export function strikeModelsResident(models: string[]): boolean {
+  return isSharedEngineReady(models);
+}
 
 /** A stuck on-device completion must never hold the relay pipeline forever.
  *  The fallback pass gets the same budget, so a generation attempt is bounded. */
@@ -120,8 +140,34 @@ export async function getCacheBackend(): Promise<"cache" | "indexeddb"> {
   return probedCacheBackend;
 }
 
+/** Capability check (sync): does the browser expose the WebGPU API at all?
+ *  `navigator.gpu` alone is NOT proof WebGPU works — Safari exposes the API
+ *  even when WebGPU is unavailable/disabled. Use probeWebGPUAdapter() for the
+ *  real confirmation before any model work. */
 export function supportsWebGPU() {
   return typeof navigator !== "undefined" && "gpu" in navigator;
+}
+
+/**
+ * Real adapter probe (BrainForge's design): ask the GPU for an actual
+ * adapter once, cache the result. A null/throwing adapter means WebGPU is
+ * genuinely unavailable — no point starting a 2.7 GB load that would fail
+ * (or worse, tear down a healthy engine chasing a false negative).
+ */
+let adapterProbe: Promise<boolean> | null = null;
+export function probeWebGPUAdapter(): Promise<boolean> {
+  if (!adapterProbe) {
+    adapterProbe = (async () => {
+      try {
+        const gpu = (navigator as any).gpu;
+        if (!gpu || typeof gpu.requestAdapter !== "function") return false;
+        return (await gpu.requestAdapter()) != null;
+      } catch {
+        return false;
+      }
+    })();
+  }
+  return adapterProbe;
 }
 
 /**
@@ -175,6 +221,13 @@ async function ensureGPUAvailable(onProgress?: (progress: number, text: string) 
     await new Promise((resolve) => setTimeout(resolve, 1500));
     if (await probe().catch(() => false)) return;
   }
+  // Last resort: a real adapter probe (BrainForge's design). A single null
+  // requestAdapter() can be transient under memory pressure after a big
+  // Background Assets download — but if a fresh probe succeeds, the GPU is
+  // fine and the earlier failures were stale state, so load anyway instead
+  // of tearing everything down and reporting "WebGPU unavailable".
+  adapterProbe = null;
+  if (await probeWebGPUAdapter()) return;
   throw new Error(
     "WebGPU is unavailable right now — the system may have reclaimed the GPU after switching modules. " +
     "Tap Restart AI engine (or reopen the app) to restore it; cloud providers work meanwhile."
@@ -205,9 +258,9 @@ export async function restoreResidentWebLLM(onProgress: (progress: number, text:
   return restoreResidentModel(async (ids) => {
     // Same factory as createEngineWithBackend, minus the oversize check:
     // the resident set was already validated when it was first loaded.
-    const { CreateMLCEngine } = await import("@mlc-ai/web-llm");
+    const { CreateMLCEngine, deleteModelAllInfoInCache } = await import("@mlc-ai/web-llm");
     const appConfig = { ...(await buildAppConfigWithPacks(prebuiltAppConfig)), cacheBackend };
-    return CreateMLCEngine(
+    const engine = await CreateMLCEngine(
       ids,
       {
         appConfig,
@@ -215,6 +268,18 @@ export async function restoreResidentWebLLM(onProgress: (progress: number, text:
       },
       ids.map(() => MOBILE_CHAT_OPTS),
     );
+    // iOS: drop WebLLM's duplicate cache copy for models served from an
+    // installed Background Assets pack (same sweep createEngineWithBackend
+    // runs) — without it the restore path was the ONE Strike create path
+    // that left gigabytes of duplicate weights in the WebView's IndexedDB.
+    if (isIOSPlatform()) {
+      for (const id of ids) {
+        if (await isPackInstalled(id).catch(() => false)) {
+          await deleteModelAllInfoInCache(id, appConfig).catch(() => undefined);
+        }
+      }
+    }
+    return engine;
   });
 }
 
@@ -237,7 +302,9 @@ let activeWebLLMRequests = 0;
  * real requests still fit; an over-long prompt throws a catchable error
  * instead of crashing the GPU.
  */
-export const MOBILE_CHAT_OPTS = { context_window_size: 4096, sliding_window_size: -1 } as const;
+/** Mobile-safe chat defaults (4K context cap) — the broker's shared copy so
+ *  both modules configure the engine identically. */
+export const MOBILE_CHAT_OPTS = SHARED_CHAT_OPTS;
 
 /** True while any WebLLM completion (question or hint) is running. */
 export function webLLMBusy(): boolean {
@@ -333,6 +400,27 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
     onProgress(1, "Model is already loaded and ready");
     return;
   }
+  // ADOPTION (BrainForge's design): the shared engine may already serve a
+  // model SageStrike can generate with — e.g. BrainForge loaded it, or the
+  // same model came back from the parked engine. Adopt it instead of
+  // reloading in place: an in-place reload churns the full weight set
+  // through the GPU process, which is exactly the class of iOS crash the
+  // keep-resident broker was built to avoid.
+  const resident = getSharedEngineModels();
+  if (resident.length > 0 && resident.every((id) => WEBLLM_MODELS.some((m) => m.id === id))) {
+    onProgress(1, "Model is already loaded and ready");
+    return;
+  }
+  // A load is already running somewhere (this module, the broker, or a
+  // restore)? Wait for it and re-check instead of racing a second engine.
+  if (isStrikeModelBusy() && !webLLMReady(wanted)) {
+    onProgress(0, "Model is already loading — waiting for it…");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (webLLMReady(wanted)) {
+      onProgress(1, "Model is already loaded and ready");
+      return;
+    }
+  }
   // iOS: make sure the model's Background Assets pack is installed before the
   // engine tries to load it. When the pack is present the engine reads weights
   // from the same-origin /_ba-models/ path (via buildAppConfigWithPacks) —
@@ -375,7 +463,14 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
     }
     await loadingPromise.catch(() => undefined);
   }
+  // Re-check after waiting: the load we just waited for (or the adoption
+  // above) may have made the wanted models resident.
+  if (webLLMReady(wanted)) {
+    onProgress(1, "Model is already loaded and ready");
+    return;
+  }
   loadingModels = wanted;
+  setSharedEngineBusyFlag(true);
   loadingPromise = (async () => {
     const { prebuiltAppConfig } = await import("@mlc-ai/web-llm");
     const cacheBackend = await getCacheBackend();
@@ -426,6 +521,7 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
   } finally {
     loadingPromise = null;
     loadingModels = [];
+    setSharedEngineBusyFlag(false);
   }
 }
 

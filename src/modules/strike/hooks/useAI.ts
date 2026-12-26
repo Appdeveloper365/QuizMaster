@@ -6,7 +6,9 @@ import {
   generateOneWithWebLLM,
   getErrorMessage,
   isWebLLMCached,
+  isStrikeModelBusy,
   loadWebLLM,
+  probeWebGPUAdapter,
   restoreResidentWebLLM,
   webLLMReady,
   supportsWebGPU,
@@ -33,16 +35,37 @@ import type { AIProgress, AIProvider, AISettings, Difficulty, HintResult, Questi
 
 interface NetworkInformation { saveData?: boolean; effectiveType?: string; }
 
+/** Persist the model's last status so a remount restores it instead of
+ *  flashing "idle" (BrainForge's bf_precache_v1 pattern, simplified). */
+function persistModelStatus(model: string, text: string) {
+  try {
+    localStorage.setItem("qm_strike_model_v1", JSON.stringify({ model, text, at: Date.now() }));
+  } catch { /* private contexts — best-effort */ }
+}
+
 export type GenerationType = "new" | "repeat";
 
 export function useAI() {
   const [settings, setSettings] = useState<AISettings>(() => loadAISettings());
   const [apiKey, setApiKeyState] = useState(() => loadOpenRouterKey(loadAISettings().rememberKey));
-  const [progress, setProgress] = useState<AIProgress>({
-    status: supportsWebGPU() ? "idle" : "unsupported",
-    progress: 0,
-    text: supportsWebGPU() ? "Helper will warm up in the background" : "WebGPU unavailable · cloud and offline helpers still work",
-    model: loadAISettings().webllmModel,
+  const [progress, setProgress] = useState<AIProgress>(() => {
+    // Persisted status (BrainForge's design): a remount restores what the
+    // model was doing last session instead of flashing "idle" while a load
+    // may already be running elsewhere.
+    const model = loadAISettings().webllmModel;
+    if (!supportsWebGPU()) {
+      return { status: "unsupported", progress: 0, text: "WebGPU unavailable · cloud and offline helpers still work", model };
+    }
+    try {
+      const raw = localStorage.getItem("qm_strike_model_v1");
+      if (raw) {
+        const saved = JSON.parse(raw) as { model?: string; text?: string };
+        if (saved.model === model && saved.text) {
+          return { status: "idle", progress: 0, text: saved.text, model };
+        }
+      }
+    } catch { /* best-effort */ }
+    return { status: "idle", progress: 0, text: "Helper will warm up in the background", model };
   });
   const [busy, setBusy] = useState(false);
   const [generationStage, setGenerationStage] = useState("");
@@ -157,11 +180,12 @@ export function useAI() {
     // Callers that just changed settings pass the fresh value explicitly —
     // this callback still closes over the previous render's `settings`.
     const models = [model];
-    // Already resident (or a load is already in flight)? Done. Without this
-    // guard a second preload starts a SECOND CreateMLCEngine next to the
-    // first — two weight sets in the GPU process at once, which is what
-    // exceeded WKWebView's memory ceiling and crashed the iPhone 14 Pro Max.
-    if (webLLMReady(models) || loadingRef.current) {
+    // Already resident (or a load is already in flight ANYWHERE — this hook,
+    // the shared broker, or a restore)? Done. Without this guard a second
+    // preload starts a SECOND CreateMLCEngine next to the first — two weight
+    // sets in the GPU process at once, which is what exceeded WKWebView's
+    // memory ceiling and crashed the iPhone 14 Pro Max.
+    if (webLLMReady(models) || loadingRef.current || isStrikeModelBusy()) {
       setProgress({ status: "ready", progress: 1, text: "Ready on this device · persistent cache active", model });
       return;
     }
@@ -169,15 +193,20 @@ export function useAI() {
     setError("");
     setProgress({ status: "loading", progress: 0, text: "Checking the local model cache…", model });
     try {
-      await loadWebLLM(models, (value, text) => setProgress({ status: value >= 1 ? "ready" : "loading", progress: value, text, model }));
+      await loadWebLLM(models, (value, text) => {
+        setProgress({ status: value >= 1 ? "ready" : "loading", progress: value, text, model });
+        persistModelStatus(model, text);
+      });
       clearSharedEngineBroken();
       setEngineBroken(false);
       setProgress({ status: "ready", progress: 1, text: "Ready on this device · persistent cache active", model });
+      persistModelStatus(model, "Ready on this device · persistent cache active");
     } catch (caught) {
       const message = getErrorMessage(caught, "The local model could not be loaded.");
       setEngineBroken(isSharedEngineBroken());
       setProgress({ status: "error", progress: 0, text: message, model });
       setError(message);
+      persistModelStatus(model, message);
       throw new Error(message);
     } finally {
       loadingRef.current = false;
@@ -188,6 +217,15 @@ export function useAI() {
     let active = true;
     void (async () => {
       if (!settings.autoPreload || !supportsWebGPU()) return;
+      // Real adapter probe (BrainForge's design): `navigator.gpu` alone is
+      // not proof WebGPU works. Ask for an actual adapter before committing
+      // to a 2.7 GB load — a false "idle" beats a doomed load that tears
+      // down a healthy engine.
+      if (!(await probeWebGPUAdapter())) {
+        if (active) setProgress({ status: "unsupported", progress: 0, text: "WebGPU unavailable · cloud and offline helpers still work", model: settings.webllmModel });
+        return;
+      }
+      if (!active) return;
       const connection = (navigator as Navigator & { connection?: NetworkInformation }).connection;
       if (connection?.saveData) {
         if (active) setProgress({ status: "idle", progress: 0, text: "Auto-download paused because Data Saver is on", model: settings.webllmModel });
@@ -244,7 +282,9 @@ export function useAI() {
           : { text: question.hint, source: "Offline hint bank", isAI: false };
       }
       if (provider === "webllm") {
-        if (progress.model !== settings.webllmModel || progress.status !== "ready") await preload(settings.webllmModel);
+        if (!webLLMReady([settings.webllmModel]) || progress.status !== "ready") {
+          if (!isStrikeModelBusy()) await preload(settings.webllmModel);
+        }
         const text = await askWebLLM(settings.webllmModel, question);
         return { text, source: WEBLLM_MODELS.find((item) => item.id === settings.webllmModel)?.name ?? "WebLLM", isAI: true };
       }

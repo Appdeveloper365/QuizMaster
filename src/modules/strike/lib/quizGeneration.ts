@@ -179,6 +179,57 @@ function extractJSON(text: string) {
   return repaired.slice(start, end + 1);
 }
 
+/**
+ * Lenient JSON salvage (BrainForge's extractJson pattern). Small models emit
+ * near-valid objects that plain JSON.parse rejects: smart quotes, trailing
+ * commas, or a brace cut by the stop sequence. Try the cheap repairs BEFORE
+ * declaring the response malformed — each false "malformed JSON" costs a
+ * full 20–30s regeneration retry.
+ */
+export function salvageQuestionJson(text: string): unknown | null {
+  const attempts: string[] = [text];
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{") && !trimmed.endsWith("}")) attempts.push(`${trimmed}}`);
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start >= 0 && end > start) attempts.push(text.slice(start, end + 1));
+  for (const candidate of attempts) {
+    try {
+      return JSON.parse(candidate);
+    } catch { /* next */ }
+    try {
+      return JSON.parse(
+        candidate
+          .replace(/[“”]/g, '"')
+          .replace(/[‘’]/g, "'")
+          .replace(/,\s*([}\]])/g, "$1")
+      );
+    } catch { /* next */ }
+  }
+  return null;
+}
+
+/**
+ * Answer tolerance (BrainForge's resolveAnswer): small models answer with a
+ * letter ("B"), a 1-based index, or the option text itself. Map those to the
+ * 0-based index; null when nothing resolves.
+ */
+function resolveAnswerIndex(value: unknown, options: string[]): number | null {
+  if (typeof value === "number" && Number.isInteger(value)) {
+    if (value >= 0 && value <= 3) return value;
+    if (value >= 1 && value <= 4 && options.length === 4) return value - 1; // 1-based
+    return null;
+  }
+  if (typeof value === "string") {
+    const s = value.trim();
+    if (/^[0-3]$/.test(s)) return Number(s);
+    if (/^[A-Da-d]$/.test(s)) return s.toUpperCase().charCodeAt(0) - 65;
+    const idx = options.findIndex((option) => option.toLowerCase() === s.toLowerCase());
+    if (idx >= 0) return idx;
+  }
+  return null;
+}
+
 const ignoredTopicWords = new Set([
   "a", "an", "and", "or", "the", "of", "in", "on", "for", "to", "about", "with",
   "quiz", "questions", "topic", "introduction", "basics", "overview", "how", "what", "why",
@@ -396,9 +447,13 @@ export function parseSingleQuestion(
   let parsed: unknown;
   try {
     parsed = JSON.parse(extractJSON(text));
-  } catch (err) {
-    if (err instanceof QualityCheckError) throw err;
-    throw new QualityCheckError("The model returned malformed JSON. Please retry.");
+  } catch {
+    // Strict parse failed — try the lenient repairs (smart quotes, trailing
+    // commas, stop-sequence-truncated brace, stray wrapper text) before
+    // burning a full regeneration retry on what is usually good JSON.
+    const salvaged = salvageQuestionJson(text);
+    if (salvaged === null) throw new QualityCheckError("The model returned malformed JSON. Please retry.");
+    parsed = salvaged;
   }
 
   if (!parsed || typeof parsed !== "object") throw new QualityCheckError("The response was not a question object. Please retry.");
@@ -413,7 +468,10 @@ export function parseSingleQuestion(
 
   const prompt = typeof candidate.prompt === "string" ? candidate.prompt.trim() : "";
   const options = Array.isArray(candidate.options) ? candidate.options.map((option) => (typeof option === "string" ? option.trim() : "")) : [];
-  const answer = typeof candidate.answer === "number" ? candidate.answer : candidate.answerIndex;
+  // Answer tolerance (BrainForge's resolveAnswer): small models answer with a
+  // letter ("B"), a 1-based index, or the option text itself. Map those to the
+  // 0-based index instead of rejecting the whole question.
+  const answer = resolveAnswerIndex(candidate.answer ?? candidate.answerIndex, options);
   const hint = typeof candidate.hint === "string" ? candidate.hint.trim() : "";
   const explanation = typeof candidate.explanation === "string" ? candidate.explanation.trim() : "";
 
@@ -425,7 +483,7 @@ export function parseSingleQuestion(
   if (options.length !== 4 || options.some((option) => !option)) throw new QualityCheckError("The question does not have four complete choices. Please retry.");
   if (options.some((option) => LAZY_OPTION_PATTERN.test(option))) throw new QualityCheckError("The question used a generic placeholder choice. Please retry.");
   if (new Set(options.map((option) => option.toLocaleLowerCase())).size !== 4) throw new QualityCheckError("The question contains duplicate choices. Please retry.");
-  if (!Number.isInteger(answer) || (answer as number) < 0 || (answer as number) > 3) throw new QualityCheckError("The question has an invalid answer index. Please retry.");
+  if (answer === null) throw new QualityCheckError("The question has an invalid answer index. Please retry.");
   if (hint.length < 10 || explanation.length < 18) throw new QualityCheckError("The question has an incomplete hint or explanation. Please retry.");
 
   // The player never sees the grounding passages — a question that refers to

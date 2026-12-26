@@ -147,6 +147,23 @@ export function isSharedEngineBusy(): boolean {
   return loading !== null;
 }
 
+/**
+ * Module-level busy flag: true while a model LOAD is in flight (engine
+ * creation, reload or release) OR a module's own manager reports work in
+ * progress. Mirrors BrainForge's `isModelBusy` so every call site in the app
+ * can ask "is a model load already running?" without threading hook refs
+ * through — the guard that stops a second CreateMLCEngine from starting next
+ * to an in-flight one (two weight sets in the GPU process is what exceeded
+ * WKWebView's memory ceiling on the iPhone).
+ */
+let busyFlagged = false;
+export function setSharedEngineBusyFlag(busy: boolean): void {
+  busyFlagged = busy;
+}
+export function isModelBusy(): boolean {
+  return loading !== null || busyFlagged;
+}
+
 /** Record a load/teardown failure. GPU-process-level errors mark the engine
  *  as needing a full page restart — the only reliable recovery in WKWebView,
  *  where a dead GPU process makes requestAdapter() return null forever. */
@@ -397,12 +414,15 @@ export async function restoreResidentModel(
   const target = residentTarget.length > 0 ? residentTarget : readPersistedResidentModels();
   if (target.length === 0) return null;
   if (engine && isSharedEngineReady(target)) return engine;
+  setSharedEngineBusyFlag(true);
   try {
     return await ensureSharedModels(target, { create });
   } catch {
     // A failed restore must not surface an error dialog — the user's next
     // explicit load reports it through the normal path.
     return null;
+  } finally {
+    setSharedEngineBusyFlag(false);
   }
 }
 
