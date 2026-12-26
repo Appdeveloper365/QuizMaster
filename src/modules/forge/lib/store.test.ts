@@ -26,7 +26,7 @@ beforeEach(() => {
 });
 
 describe("Forge: default model is the Qwen3.5-2B on-device model", () => {
-  it("defaults to Qwen3.5-2B (the current default, same model as SageStrike)", () => {
+  it("defaults to Qwen3.5-2B (the current default)", () => {
     expect(DEFAULT_SETTINGS.webllmModel).toBe("Qwen3.5-2B-q4f16_1-MLC");
     // Retired Qwen/Llama builds must no longer be the default.
     expect(DEFAULT_SETTINGS.webllmModel).not.toBe("Qwen3.5-4B-q4f16_1-MLC");

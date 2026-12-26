@@ -2,7 +2,7 @@
  * QuizMaster — shared base styles.
  *
  * This is the single file that loads Tailwind (one @import "tailwindcss").
- * Each module keeps its own scoped @theme (see ../modules/strike/index.css and
+ * Each module keeps its own scoped @theme (see ../modules/forge/index.css and
  * ../modules/forge/index.css) wrapped in its own wrapper class, so the two
  * modules' --font-display and background resets no longer collide globally.
  */

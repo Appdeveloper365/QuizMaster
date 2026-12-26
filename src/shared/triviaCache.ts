@@ -1,9 +1,9 @@
 /* Trivia cache deleter — powers the app-level "Delete Cache" button.
  *
  * Clears every store of generated trivia data (NOT model weights):
- *   • SageStrike cross-session question dedup (asked prompts)
- *   • SageStrike cross-session fact memory (spent facts per subject)
- *   • SageStrike recent question history
+ *   • legacy SageStrike cross-session stores (asked prompts, fact memory,
+ *     question history) — the module is gone but old installs may still
+ *     hold its localStorage keys
  *   • BrainForge researched-knowledge cache (localStorage + memory)
  *   • In-memory research results, embedding vectors, and derived caches
  *
@@ -13,8 +13,6 @@
  */
 
 import { clearKnowledgeMemory } from "@/modules/forge/lib/knowledge";
-import { clearResearchCache } from "@/modules/strike/lib/internetResearch";
-import { resetRelayPipeline } from "@/modules/strike/lib/questionPipeline";
 import { clearEmbeddingCache } from "@/shared/embeddings";
 
 /** localStorage keys holding generated trivia data. */
@@ -64,16 +62,13 @@ export interface MemoryRefreshReport {
 /** Reset only the IN-MEMORY trivia caches:
  *   • research results and the country atlas,
  *   • embedding vectors,
- *   • BrainForge's researched-knowledge cache,
- *   • SageStrike's pre-generated relay questions.
+ *   • BrainForge's researched-knowledge cache.
  *  Persisted history/dedup memory on disk and loaded AI models are
  *  deliberately left alone. Never throws. */
 export function refreshMemory(): MemoryRefreshReport {
   const cleared: string[] = [];
   try { clearKnowledgeMemory(); cleared.push("knowledge"); } catch { /* noop */ }
-  try { clearResearchCache(); cleared.push("research"); } catch { /* noop */ }
   try { clearEmbeddingCache(); cleared.push("embeddings"); } catch { /* noop */ }
-  try { resetRelayPipeline(); cleared.push("question buffer"); } catch { /* noop */ }
   return { cleared };
 }
 

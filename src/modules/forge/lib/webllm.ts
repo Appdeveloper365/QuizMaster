@@ -1,7 +1,7 @@
 import type { ChatMsg, ModelSpec, ModelState, PrecacheStatus } from "./types";
 import { getBundledModels } from "@/shared/bundled";
 import { buildAppConfigWithPacks, isPackInstalled, ensureModelPack } from "@/shared/backgroundAssets";
-import { IOS_SAFE_MODEL_MB, IOS_TRIAL_MODEL_IDS, isIOSPlatform } from "@/modules/strike/lib/modelConfig";
+import { IOS_SAFE_MODEL_MB, IOS_TRIAL_MODEL_IDS, isIOSPlatform } from "@/shared/modelConfig";
 import {
   getSharedEngine,
   getSharedEngineModels,
@@ -64,7 +64,7 @@ export const MODELS: ModelSpec[] = [
     family: "Qwen3.5",
     sizeMB: 2200,
     tier: "primary",
-    blurb: "Default — same model SageStrike uses. Downloads on demand.",
+    blurb: "Default on-device model. Downloads on demand.",
   },
   {
     id: "gemma3-1b-it-q4f16_1-MLC",

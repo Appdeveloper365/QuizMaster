@@ -1,5 +1,5 @@
 import type { GameResult, Question, QuestionHistoryEntry, Settings } from "./types";
-import { isIOSPlatform, STRIKE_IOS_MODEL_ID } from "@/modules/strike/lib/modelConfig";
+import { isIOSPlatform, STRIKE_IOS_MODEL_ID } from "@/shared/modelConfig";
 
 // NOTE: Settings are stored in localStorage, but the OpenRouter key is
 // intentionally excluded — it must live only in memory for the session and

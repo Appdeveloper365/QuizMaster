@@ -37,7 +37,7 @@ describe("trivia cache deleter", () => {
 
     const report = refreshMemory();
 
-    expect(report.cleared).toEqual(expect.arrayContaining(["knowledge", "research", "embeddings", "question buffer"]));
+    expect(report.cleared).toEqual(expect.arrayContaining(["knowledge", "embeddings"]));
     // Persisted dedup/history memory is untouched.
     expect(localStorage.getItem("sagestrike.askedPrompts.v1")).not.toBeNull();
     expect(localStorage.getItem("bf_knowledge_v2")).not.toBeNull();

@@ -43,20 +43,9 @@ describe("QuizMaster shell", () => {
     for (let attempt = 0; attempt < 25 && !host.textContent; attempt++) {
       await new Promise((r) => setTimeout(r, 20));
     }
-    for (const name of ["SageStrike", "BrainForge", "App Info"]) {
+    for (const name of ["BrainForge", "App Info"]) {
       expect(host.textContent).toContain(name);
     }
-  });
-
-  it("mounts SageStrike and gets back to Home", async () => {
-    const host = mountShell();
-    await click(host, /SageStrike/);
-    expect(document.body.textContent).toContain("WebLLM");
-    const back = [...document.body.querySelectorAll("button")].find((b) => /home/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
-    expect(back, "a way back to Home").toBeTruthy();
-    back?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 40));
-    expect(document.body.textContent).toContain("BrainForge");
   });
 
   it("mounts BrainForge and gets back to Home", async () => {
@@ -67,6 +56,6 @@ describe("QuizMaster shell", () => {
     expect(back, "a way back to Home").toBeTruthy();
     back?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await new Promise((r) => setTimeout(r, 40));
-    expect(document.body.textContent).toContain("SageStrike");
+    expect(document.body.textContent).toContain("BrainForge");
   });
 });

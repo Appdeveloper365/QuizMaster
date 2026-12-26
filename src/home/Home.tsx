@@ -4,14 +4,6 @@ import { deleteTriviaCache, formatCacheSize } from "@/shared/triviaCache";
 
 const MODULES = [
   {
-    id: "sage",
-    name: "SageStrike",
-    eye: "Tactical Campaign",
-    desc: "Boss-led campaign, Blitz and Gauntlet modes with live-source questions, AI hints, and a persistent skill tree.",
-    join: "Enter arena",
-    theme: "sage",
-  },
-  {
     id: "forge",
     name: "BrainForge",
     eye: "On-Device Arena",
@@ -36,7 +28,7 @@ interface ModuleCardProps {
 
 function ModuleCard({ module, onEnter }: ModuleCardProps) {
   const theme = module.theme;
-  const Icon = theme === "sage" ? Bot : theme === "forge" ? Sparkles : Info;
+  const Icon = theme === "forge" ? Sparkles : Info;
   return (
     <button
       type="button"
@@ -66,7 +58,7 @@ export function Home({ onEnter }: { onEnter: (id: string) => void }) {
 
   function handleDeleteCache() {
     const ok = window.confirm(
-      "Delete the trivia cache?\n\nThis removes saved questions, asked-prompt history, fact memory and researched topics from both modules. AI model downloads are not affected.",
+      "Delete the trivia cache?\n\nThis removes saved questions, asked-prompt history, fact memory and researched topics. AI model downloads are not affected.",
     );
     if (!ok) return;
     const report = deleteTriviaCache();
