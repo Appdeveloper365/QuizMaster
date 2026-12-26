@@ -215,6 +215,22 @@ export default function App({ onBack }: { onBack?: () => void }) {
       setNotice("WebLLM is ready.");
       return;
     }
+    // A load is already in flight (background precache, restore, or the other
+    // module): wait for it instead of starting a SECOND engine next to it —
+    // two weight sets in the GPU process at once is what crashed the iPhone.
+    if (webllm.isModelBusy) {
+      setModelBusy(true);
+      setNotice("The on-device model is already loading — waiting for it…");
+      try {
+        await webllm.whenReady();
+        setNotice("WebLLM is ready.");
+      } catch (e: any) {
+        setNotice(e?.message ?? "WebLLM could not load. Verified source questions remain available.");
+      } finally {
+        setModelBusy(false);
+      }
+      return;
+    }
     setModelBusy(true);
     setNotice("Loading WebLLM on this device. You can still generate verified source questions while it loads.");
     try {

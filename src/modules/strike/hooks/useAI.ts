@@ -157,6 +157,14 @@ export function useAI() {
     // Callers that just changed settings pass the fresh value explicitly —
     // this callback still closes over the previous render's `settings`.
     const models = [model];
+    // Already resident (or a load is already in flight)? Done. Without this
+    // guard a second preload starts a SECOND CreateMLCEngine next to the
+    // first — two weight sets in the GPU process at once, which is what
+    // exceeded WKWebView's memory ceiling and crashed the iPhone 14 Pro Max.
+    if (webLLMReady(models) || loadingRef.current) {
+      setProgress({ status: "ready", progress: 1, text: "Ready on this device · persistent cache active", model });
+      return;
+    }
     loadingRef.current = true;
     setError("");
     setProgress({ status: "loading", progress: 0, text: "Checking the local model cache…", model });
@@ -288,9 +296,9 @@ export function useAI() {
           setGenerationStage(`Grounded in ${value.sources.length} sources · writing first question…`);
           return value;
         });
-        const modelPromise = !webLLMReady([settings.webllmModel]) || progress.status !== "ready"
-          ? (setGenerationStage("Loading local WebLLM model…"), preload(settings.webllmModel))
-          : Promise.resolve();
+        const modelPromise = webLLMReady([settings.webllmModel]) && progress.status === "ready"
+          ? Promise.resolve()
+          : (setGenerationStage("Loading local WebLLM model…"), preload(settings.webllmModel));
 
         const [researchResult, modelResult] = await Promise.allSettled([researchPromise, modelPromise]);
         if (researchResult.status === "rejected" && requireInternet) throw researchResult.reason;
@@ -398,7 +406,7 @@ export function useAI() {
       // Research and (for WebLLM) model loading are independent slow stages:
       // start both up front and await them together.
       const researchPromise = fetchInternetResearch(subject);
-      const needsModelLoad = settings.provider === "webllm" && (!webLLMReady([settings.webllmModel]) || progress.status !== "ready");
+      const needsModelLoad = settings.provider === "webllm" && !(webLLMReady([settings.webllmModel]) && progress.status === "ready");
       if (needsModelLoad) setGenerationStage("Loading local WebLLM model…");
       const modelPromise = needsModelLoad ? preload(settings.webllmModel) : Promise.resolve();
       const research = await Promise.all([researchPromise, modelPromise]).then(([value]) => value);

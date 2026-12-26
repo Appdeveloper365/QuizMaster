@@ -711,6 +711,21 @@ class WebLLMManager {
     return true;
   }
 
+  /**
+   * True when a model is resident OR on its way in (loading / downloading /
+   * checking). Every iOS load path checks this first so a second load can
+   * never start next to the first one — two concurrent CreateMLCEngine calls
+   * push TWO weight sets through the GPU process at once, which is what
+   * exceeded WKWebView's memory ceiling and crashed the iPhone 14 Pro Max.
+   */
+  get isModelBusy(): boolean {
+    if (this.activeId !== null && getSharedEngine()) return true;
+    return MODELS.some((m) => {
+      const s = this.states.get(m.id)?.status;
+      return s === "loading" || s === "downloading" || s === "checking";
+    });
+  }
+
   resume(id?: string) {
     this.cancelled = false;
     const ids = id ? [id] : MODELS.map((m) => m.id);
