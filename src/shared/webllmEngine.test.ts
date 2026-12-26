@@ -321,6 +321,63 @@ describe("Shared engine keep-resident (iOS permanent model)", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("runs the prepare stage before engine creation", async () => {
+    const order: string[] = [];
+    const engine = fakeEngine();
+    await ensureSharedModels(["model-a"], {
+      create: async () => {
+        order.push("create");
+        return engine;
+      },
+      prepare: async () => {
+        order.push("prepare");
+      },
+    });
+    expect(order).toEqual(["prepare", "create"]);
+  });
+
+  it("a concurrent loader waits for the in-flight prepare instead of racing it", async () => {
+    // The mid-download crash class: Strike's restore downloads the pack while
+    // Forge's precache starts its own download + engine next to it. With the
+    // pack stage inside the broker's in-flight promise, the second caller must
+    // reuse the first load instead of preparing/creating in parallel.
+    let releasePrepare: () => void = () => undefined;
+    const prepareGate = new Promise<void>((resolve) => {
+      releasePrepare = resolve;
+    });
+    let prepareCalls = 0;
+    let createCalls = 0;
+    const first = ensureSharedModels(["model-a"], {
+      create: async () => {
+        createCalls += 1;
+        return fakeEngine();
+      },
+      prepare: async () => {
+        prepareCalls += 1;
+        await prepareGate;
+      },
+    });
+    // Give the first load a chance to enter its prepare stage.
+    await new Promise((r) => setTimeout(r, 20));
+    const second = ensureSharedModels(["model-a"], {
+      create: async () => {
+        createCalls += 1;
+        return fakeEngine();
+      },
+      prepare: async () => {
+        prepareCalls += 1;
+      },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    // The second caller is parked on the first load's in-flight promise.
+    expect(prepareCalls).toBe(1);
+    expect(createCalls).toBe(0);
+    releasePrepare();
+    await Promise.all([first, second]);
+    expect(prepareCalls).toBe(1);
+    expect(createCalls).toBe(1);
+  });
+
   it("sweepRetiredResidentModels drops a persisted Gemma 4 target (retired model)", async () => {
     // Simulate an older build having persisted the retired Gemma 4 E2B as
     // the resident model: after the sweep the restore path must fall through

@@ -83,6 +83,57 @@ export function refreshInstalledPacks(): void {
 }
 
 /**
+ * App-wide, serialized Background Assets pack preparation for a model.
+ *
+ * Both modules used to run their own `downloadPack` loop before touching the
+ * broker: Strike's restore/preload downloaded the pack OUTSIDE any busy flag,
+ * so BrainForge's boot precache (which only checks whether the pack is
+ * ALREADY installed) could start its own pack download + CreateMLCEngine
+ * while Strike's was still running — two ~1 GB downloads plus two engine
+ * loads through WKWebView's memory ceiling, which is the blackout/restart
+ * seen DURING the model download on the iPhone.
+ *
+ * This helper dedupes by model (concurrent callers share one promise) and
+ * chains downloads across models, so the pack is fetched exactly once per
+ * process no matter how many call sites ask for it.
+ */
+const packDownloads = new Map<string, Promise<void>>();
+let packQueue: Promise<void> = Promise.resolve();
+
+/** Ensure the model's pack is installed, downloading it exactly once app-wide. */
+export function ensureModelPack(modelId: string): Promise<void> {
+  let task = packDownloads.get(modelId);
+  if (!task) {
+    task = packQueue
+      .then(async () => {
+        if (await isPackInstalled(modelId)) return;
+        await BackgroundAssets.downloadPack({ modelId });
+        refreshInstalledPacks(); // drop the stale "not installed" snapshot
+      })
+      // The queue chain must not reject (a failed model must not wedge later
+      // downloads); the per-model promise below keeps the rejection for its
+      // own callers.
+      .catch((error) => {
+        packDownloads.delete(modelId); // a later caller may retry this model
+        throw error;
+      });
+    packDownloads.set(modelId, task);
+    packQueue = task.then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+  return task;
+}
+
+/** Test helper: forget in-flight pack downloads (fresh process semantics). */
+export function clearPackDownloadsForTest(): void {
+  packDownloads.clear();
+  packQueue = Promise.resolve();
+  installedPromise = null;
+}
+
+/**
  * Merge Background-Assets-installed packs into the WebLLM app config.
  * Runs on top of buildAppConfig (bundled-in-binary models); for each
  * installed pack the model + runtime wasm URLs are rewritten to the

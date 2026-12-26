@@ -295,6 +295,16 @@ export interface EnsureModelsOptions {
    * resident (nothing to protect) or the caller must create an engine.
    */
   canSwap?: (resident: string[], wanted: string[]) => boolean | Promise<boolean>;
+  /**
+   * Optional model-preparation stage that runs BEFORE engine creation, inside
+   * the broker's in-flight `loading` promise. iOS registers the Background
+   * Assets pack download here: the pack (~1 GB) must be installed before
+   * CreateMLCEngine starts, and any concurrent loader must see the broker as
+   * BUSY and wait instead of starting its own pack download + engine next to
+   * this one — two concurrent ~1 GB loads through WKWebView's memory ceiling
+   * is the blackouts/restarts seen during the model download.
+   */
+  prepare?: (modelIds: string[]) => Promise<void>;
 }
 
 /**
@@ -324,6 +334,13 @@ export async function ensureSharedModels(
   }
 
   const run = async (): Promise<SharedEngine | null> => {
+    // Model preparation (Background Assets pack download on iOS) runs FIRST,
+    // inside this in-flight `loading` promise: a concurrent ensureSharedModels
+    // call for the same or another model awaits this promise above instead of
+    // starting a second pack download + engine next to this one.
+    if (opts.prepare) {
+      await opts.prepare(target);
+    }
     // A reload/build can evict the weights out from under a live generation
     // on iOS WKWebView (GPU-process crash). Drain active requests first.
     if (!(await waitForIdleRequests())) {
@@ -440,13 +457,14 @@ export async function revalidateSharedEngine(): Promise<boolean> {
  */
 export async function restoreResidentModel(
   create: (modelIds: string[]) => Promise<SharedEngine>,
+  prepare?: (modelIds: string[]) => Promise<void>,
 ): Promise<SharedEngine | null> {
   const target = residentTarget.length > 0 ? residentTarget : readPersistedResidentModels();
   if (target.length === 0) return null;
   if (engine && isSharedEngineReady(target)) return engine;
   setSharedEngineBusyFlag(true);
   try {
-    return await ensureSharedModels(target, { create });
+    return await ensureSharedModels(target, { create, prepare });
   } catch {
     // A failed restore must not surface an error dialog — the user's next
     // explicit load reports it through the normal path.

@@ -148,3 +148,43 @@ describe("strike loadWebLLM pack download on iOS", () => {
     expect(await isPackInstalled(model)).toBe(true);
   });
 });
+
+describe("ensureModelPack app-wide dedupe (the mid-download crash fix)", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    installed = new Set();
+    downloadCalls = [];
+    downloadFails = false;
+    setUA(true);
+  });
+
+  it("downloads the same model exactly once for concurrent callers", async () => {
+    // The crash class: Strike's restore and Forge's precache both asked for
+    // the pack before any busy flag was set, so the ~1 GB download ran twice
+    // (and two engines raced next to it). ensureModelPack must dedupe.
+    const { ensureModelPack, isPackInstalled } = await import("@/shared/backgroundAssets");
+    await Promise.all([
+      ensureModelPack(MODEL_ID),
+      ensureModelPack(MODEL_ID),
+      ensureModelPack(MODEL_ID),
+    ]);
+    expect(downloadCalls).toEqual([MODEL_ID]);
+    expect(await isPackInstalled(MODEL_ID)).toBe(true);
+  });
+
+  it("skips the download when the pack is already installed", async () => {
+    installed.add(MODEL_ID);
+    const { ensureModelPack } = await import("@/shared/backgroundAssets");
+    await ensureModelPack(MODEL_ID);
+    expect(downloadCalls).toEqual([]);
+  });
+
+  it("a failed download does not wedge the queue — the next caller retries", async () => {
+    downloadFails = true;
+    const { ensureModelPack } = await import("@/shared/backgroundAssets");
+    await expect(ensureModelPack(MODEL_ID)).rejects.toThrow("simulated BA failure");
+    downloadFails = false;
+    await ensureModelPack(MODEL_ID);
+    expect(downloadCalls).toEqual([MODEL_ID, MODEL_ID]);
+  });
+});

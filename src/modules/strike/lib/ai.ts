@@ -2,7 +2,7 @@ import type { Difficulty, Question } from "../types";
 import { fetchInternetResearch, type InternetResearch } from "./internetResearch";
 import { createSingleQuestionMessages, parseSingleQuestion, SINGLE_QUESTION_SCHEMA, type QuestionSteer } from "./quizGeneration";
 import { isBundledModel } from "@/shared/bundled";
-import { buildAppConfigWithPacks, isPackInstalled, refreshInstalledPacks, BackgroundAssets } from "@/shared/backgroundAssets";
+import { buildAppConfigWithPacks, isPackInstalled, ensureModelPack } from "@/shared/backgroundAssets";
 import { isIOSPlatform, IOS_SAFE_MODEL_MB, IOS_TRIAL_MODEL_IDS, STRIKE_IOS_MODEL_ID } from "./modelConfig";
 import { openRouterChat } from "@/shared/openrouter";
 import {
@@ -245,6 +245,38 @@ export function webLLMReady(models: string[]) {
 }
 
 /**
+ * iOS model-preparation stage for the shared broker: make sure every wanted
+ * model's Background Assets pack is installed before the engine loads it.
+ * Runs INSIDE ensureSharedModels' in-flight promise, so a concurrent loader
+ * (the other module's restore/precache, a second preload) sees the broker as
+ * busy and waits instead of starting its own pack download + engine next to
+ * this one. Downloads themselves are deduped app-wide by ensureModelPack().
+ */
+async function prepareModelPacks(models: string[]): Promise<void> {
+  if (!isIOSPlatform()) return;
+  for (const model of models) {
+    // NOTE: bundled-in-manifest models DO need the pack download on iOS —
+    // the iOS bundle strips the weights (only Android ships them inline).
+    // Skipping the download here left the engine pointing at /models/<id>/,
+    // which 404s on iOS ("load failed").
+    if (await isPackInstalled(model).catch(() => false)) continue;
+    try {
+      await ensureModelPack(model);
+    } catch (caught) {
+      // Surface the underlying AssetPackManager error — a generic message
+      // hides whether Apple's CDN rejected the pack, the network failed,
+      // or the pack is not attached to the app version in App Store Connect.
+      const detail = getErrorMessage(caught, "unknown error");
+      throw new Error(
+        `The ${model} model pack could not be downloaded (${detail}). ` +
+        `It is delivered via Apple Background Assets (iOS 26+). Check your connection, ` +
+        `or use a cloud provider instead.`
+      );
+    }
+  }
+}
+
+/**
  * Restore the resident model after a page reload or app restart: loads the
  * model set remembered by the last successful load (persisted by the shared
  * broker) using SageStrike's engine factory. Best-effort — returns null when
@@ -280,7 +312,7 @@ export async function restoreResidentWebLLM(onProgress: (progress: number, text:
       }
     }
     return engine;
-  });
+  }, prepareModelPacks);
 }
 
 /** Models currently resident in the engine (the pipeline rotates through these). */
@@ -372,6 +404,10 @@ async function createEngineWithBackend(
         },
         ids.map(() => MOBILE_CHAT_OPTS),
       ),
+    // iOS pack download runs INSIDE the broker's in-flight promise: a
+    // concurrent loader (the other module's restore/precache) sees the broker
+    // as busy and waits instead of racing a second download + engine.
+    prepare: prepareModelPacks,
   });
   // iOS: WebLLM caches every file it fetches — including weights served from
   // an installed Background Assets pack — duplicating gigabytes inside the
@@ -425,29 +461,13 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
   // engine tries to load it. When the pack is present the engine reads weights
   // from the same-origin /_ba-models/ path (via buildAppConfigWithPacks) —
   // no HuggingFace fetch at all, so the model works even if HuggingFace
-  // changes or disappears.
+  // changes or disappears. The download itself runs inside the broker's
+  // prepare stage (so concurrent loaders wait instead of racing a second
+  // download + engine); this pre-stage only reports progress to the UI.
   if (isIOSPlatform()) {
     for (const model of wanted) {
-      // NOTE: bundled-in-manifest models DO need the pack download on iOS —
-      // the iOS bundle strips the weights (only Android ships them inline).
-      // Skipping the download here left the engine pointing at /models/<id>/,
-      // which 404s on iOS ("load failed").
-      if (!(await isPackInstalled(model))) {
+      if (!(await isPackInstalled(model).catch(() => false))) {
         onProgress(0, `Preparing ${model} via Apple Background Assets…`);
-        try {
-          await BackgroundAssets.downloadPack({ modelId: model });
-          refreshInstalledPacks(); // drop the stale "not installed" snapshot
-        } catch (caught) {
-          // Surface the underlying AssetPackManager error — a generic message
-          // hides whether Apple's CDN rejected the pack, the network failed,
-          // or the pack is not attached to the app version in App Store Connect.
-          const detail = getErrorMessage(caught, "unknown error");
-          throw new Error(
-            `The ${model} model pack could not be downloaded (${detail}). ` +
-            `It is delivered via Apple Background Assets (iOS 26+). Check your connection, ` +
-            `or use a cloud provider instead.`
-          );
-        }
       }
     }
   }
@@ -478,6 +498,7 @@ export async function loadWebLLM(models: string | string[], onProgress: (progres
     await ensureGPUAvailable(onProgress);
     try {
       await createEngineWithBackend(wanted, prebuiltAppConfig, cacheBackend, onProgress);
+      return;
     } catch (error) {
       // WebLLM's detectGPUDevice() can still hit a null adapter (race with
       // the probe, or another module grabbing the device in between). Free

@@ -1,6 +1,6 @@
 import type { ChatMsg, ModelSpec, ModelState, PrecacheStatus } from "./types";
 import { getBundledModels } from "@/shared/bundled";
-import { buildAppConfigWithPacks, isPackInstalled } from "@/shared/backgroundAssets";
+import { buildAppConfigWithPacks, isPackInstalled, ensureModelPack } from "@/shared/backgroundAssets";
 import { IOS_SAFE_MODEL_MB, IOS_TRIAL_MODEL_IDS, isIOSPlatform } from "@/modules/strike/lib/modelConfig";
 import {
   getSharedEngine,
@@ -293,6 +293,24 @@ class WebLLMManager {
     // uses). Vite splits it into a lazy chunk; no CDN needed.
     this.lib = await import("@mlc-ai/web-llm");
     return this.lib;
+  }
+
+  /**
+   * iOS model-preparation stage for the shared broker: install the wanted
+   * model's Background Assets pack BEFORE the engine loads. Runs inside
+   * ensureSharedModels' in-flight promise, so a concurrent loader (SageStrike's
+   * restore/preload) sees the broker as busy and waits instead of starting a
+   * second pack download + CreateMLCEngine next to this one — two concurrent
+   * ~1 GB loads through WKWebView's memory ceiling is the blackout/restart
+   * seen DURING the model download. Downloads are deduped app-wide by
+   * ensureModelPack(), so a pack in flight elsewhere is simply awaited.
+   */
+  private async prepareModelPacks(ids: string[]): Promise<void> {
+    if (!this.isIOS) return;
+    for (const id of ids) {
+      if (await isPackInstalled(id).catch(() => false)) continue;
+      await ensureModelPack(id);
+    }
   }
 
   /** Create-callback for the shared engine broker: one engine, packs-aware
@@ -602,7 +620,7 @@ class WebLLMManager {
     }
 
     try {
-      await ensureSharedModels([id], { create: this.sharedCreate(id) });
+      await ensureSharedModels([id], { create: this.sharedCreate(id), prepare: (ids) => this.prepareModelPacks(ids) });
     } catch (e) {
       const message = modelErrorMessage(e);
       this.set(id, { status: "error", progress: 0, detail: message });
@@ -684,7 +702,7 @@ class WebLLMManager {
     try {
       // The shared broker reload()s in place when another model is resident —
       // never a second engine next to it.
-      await ensureSharedModels([id], { create: this.sharedCreate(id) });
+      await ensureSharedModels([id], { create: this.sharedCreate(id), prepare: (ids) => this.prepareModelPacks(ids) });
     } catch (e) {
       const message = modelErrorMessage(e);
       if (st) this.set(id, { status: "error", detail: message });
@@ -741,7 +759,10 @@ class WebLLMManager {
    */
   async restoreResident(): Promise<boolean> {
     if (getSharedEngine() && getSharedEngineModels().length > 0) return true;
-    const engine = await restoreResidentModel(async (ids) => this.sharedCreate(ids[0])(ids));
+    const engine = await restoreResidentModel(
+      async (ids) => this.sharedCreate(ids[0])(ids),
+      (ids) => this.prepareModelPacks(ids),
+    );
     if (!engine) return false;
     const models = getSharedEngineModels();
     const adoptable = models.find((mid) => MODELS.some((m) => m.id === mid)) ?? null;
