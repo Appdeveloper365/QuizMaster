@@ -40,7 +40,7 @@ public class BackgroundAssetsPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Keep in sync with scripts/package-model-assets.sh (IOS_SAFE_IDS).
     static let modelIds = [
-        "Llama-3.2-3B-Instruct-q4f32_1-MLC",
+        "Llama-3.2-3B-Instruct-q4f16_1-MLC",
     ]
 
     /// Latest download fraction per pack id, fed by the statusUpdates stream.

@@ -54,7 +54,7 @@ import {
   releaseSharedEngine,
 } from "@/shared/webllmEngine";
 
-const LLAMA = "Llama-3.2-3B-Instruct-q4f32_1-MLC";
+const LLAMA = "Llama-3.2-3B-Instruct-q4f16_1-MLC";
 
 describe("Forge ensureModel adopts the shared engine instead of reloading", () => {
   let webllm: any;

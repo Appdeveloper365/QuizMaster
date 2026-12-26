@@ -397,11 +397,11 @@ describe("Shared engine keep-resident (iOS permanent model)", () => {
   });
 
   it("sweepRetiredResidentModels keeps a mixed target containing the current model", async () => {
-    setResidentTargetModels(["gemma-4-E2B-it-q4f16_1-MLC", "Llama-3.2-3B-Instruct-q4f32_1-MLC"]);
+    setResidentTargetModels(["gemma-4-E2B-it-q4f16_1-MLC", "Llama-3.2-3B-Instruct-q4f16_1-MLC"]);
     clearSweepFlagForTest();
     sweepRetiredResidentModels();
     // The current model survives the sweep in both memory and storage.
-    expect(readPersistedResidentModels()).toEqual(["Llama-3.2-3B-Instruct-q4f32_1-MLC"]);
-    expect(getResidentTargetModels()).toContain("Llama-3.2-3B-Instruct-q4f32_1-MLC");
+    expect(readPersistedResidentModels()).toEqual(["Llama-3.2-3B-Instruct-q4f16_1-MLC"]);
+    expect(getResidentTargetModels()).toContain("Llama-3.2-3B-Instruct-q4f16_1-MLC");
   });
 });

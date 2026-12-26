@@ -26,7 +26,7 @@ beforeEach(() => {
 });
 
 describe("Forge: default model is the Llama 3.2 3B on-device model", () => {
-  const LLAMA = "Llama-3.2-3B-Instruct-q4f32_1-MLC";
+  const LLAMA = "Llama-3.2-3B-Instruct-q4f16_1-MLC";
 
   it("defaults to Llama 3.2 3B (the current default)", () => {
     expect(DEFAULT_SETTINGS.webllmModel).toBe(LLAMA);

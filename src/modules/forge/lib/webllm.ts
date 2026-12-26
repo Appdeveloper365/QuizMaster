@@ -59,10 +59,10 @@ function detectSafari(): { safari: boolean; ios: boolean } {
 
 export const MODELS: ModelSpec[] = [
   {
-    id: "Llama-3.2-3B-Instruct-q4f32_1-MLC",
+    id: "Llama-3.2-3B-Instruct-q4f16_1-MLC",
     label: "Llama 3.2 · 3B",
     family: "Llama 3.2",
-    sizeMB: 2951,
+    sizeMB: 2263,
     tier: "primary",
     blurb: "Default on-device model. Downloads on demand.",
   },
@@ -100,7 +100,14 @@ export const PRIMARY_IDS = MODELS.filter((m) => m.tier === "primary").map((m) =>
  * resident target would restore it after a reload, and bf_precache_v1 would
  * queue its pack for a background download next to the current default.
  */
-const RETIRED_MODEL_IDS = ["gemma-4-E2B-it-q4f16_1-MLC", "Qwen3.5-2B-q4f16_1-MLC"];
+const RETIRED_MODEL_IDS = [
+  "gemma-4-E2B-it-q4f16_1-MLC",
+  "Qwen3.5-2B-q4f16_1-MLC",
+  // The heavier q4f32 build of the current model (~2.95 GB runtime VRAM):
+  // it got the WKWebView process killed on 6 GB iPhones, so the app moved to
+  // the q4f16 build of the same weights (~2.26 GB). Sweep its cache/pack.
+  "Llama-3.2-3B-Instruct-q4f32_1-MLC",
+];
 
 type Listener = () => void;
 

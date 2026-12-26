@@ -14,7 +14,7 @@ export const DEFAULT_SETTINGS: Settings = {
   openrouterModel: "openrouter/free",
   // The single on-device model for the whole app (Llama 3.2 3B on every
   // platform), so the shared engine never has to swap models.
-  webllmModel: isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "Llama-3.2-3B-Instruct-q4f32_1-MLC",
+  webllmModel: isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "Llama-3.2-3B-Instruct-q4f16_1-MLC",
   sound: true,
 };
 
@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
  *  Gemma/Qwen/Llama defaults, retired builds) is migrated to the current
  *  default. */
 const OFFERED_MODELS = new Set([
-  "Llama-3.2-3B-Instruct-q4f32_1-MLC",
+  "Llama-3.2-3B-Instruct-q4f16_1-MLC",
   "gemma3-1b-it-q4f16_1-MLC",
   "gemma-2-2b-it-q4f16_1-MLC",
   "gemma-2-9b-it-q4f16_1-MLC",
@@ -43,7 +43,7 @@ export function loadSettings(): Settings {
     // On iOS, migrate oversized / retired saved models to the shared iOS
     // default so the app stays on one engine without a swap.
     const IOS_SAFE_MODELS = new Set([
-      "Llama-3.2-3B-Instruct-q4f32_1-MLC", // iOS trial exception (see modelConfig)
+      "Llama-3.2-3B-Instruct-q4f16_1-MLC", // iOS trial exception (see modelConfig)
       "gemma3-1b-it-q4f16_1-MLC",
     ]);
     if (isIOSPlatform() && rest.webllmModel && !IOS_SAFE_MODELS.has(rest.webllmModel)) {

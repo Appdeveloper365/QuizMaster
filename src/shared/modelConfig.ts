@@ -12,12 +12,12 @@ export const IOS_SAFE_MODEL_MB = 1000;
 /**
  * Models deliberately allowed on iOS even though they exceed
  * IOS_SAFE_MODEL_MB — being trialled on TestFlight hardware (Llama 3.2 3B,
- * ~1.7 GB of weights / ~2.9 GB of runtime VRAM). Modern iPhones (A15+, 6 GB
+ * ~1.1 GB of weights / ~2.26 GB of runtime VRAM). Modern iPhones (A15+, 6 GB
  * RAM) may hold it; if the OS kills the page on real devices this set is
  * where to revert the exception.
  */
 export const IOS_TRIAL_MODEL_IDS = new Set<string>([
-  "Llama-3.2-3B-Instruct-q4f32_1-MLC",
+  "Llama-3.2-3B-Instruct-q4f16_1-MLC",
 ]);
 
 export interface AIModel {
@@ -49,7 +49,7 @@ export function isIOSPlatform(): boolean {
 }
 
 /**
- * The app's single on-device model. Llama 3.2 3B (MLC q4f32 build) ships
+ * The app's single on-device model. Llama 3.2 3B (MLC q4f16 build) ships
  * as an App Store Background Assets pack on iOS and loads from the
  * same-origin /_ba-models/ path without ever touching HuggingFace. It is
  * above the historical iOS safety limit, so on iOS it runs as a TestFlight
@@ -58,8 +58,8 @@ export function isIOSPlatform(): boolean {
  * (Named STRIKE_* for backwards compatibility with existing imports; the
  * SageStrike module was removed — this is now the whole app's default.)
  */
-export const STRIKE_DEFAULT_MODEL_ID = "Llama-3.2-3B-Instruct-q4f32_1-MLC";
-export const STRIKE_IOS_MODEL_ID = "Llama-3.2-3B-Instruct-q4f32_1-MLC";
+export const STRIKE_DEFAULT_MODEL_ID = "Llama-3.2-3B-Instruct-q4f16_1-MLC";
+export const STRIKE_IOS_MODEL_ID = "Llama-3.2-3B-Instruct-q4f16_1-MLC";
 
 export function getStrikeDefaultModelId(): string {
   return isIOSPlatform() ? STRIKE_IOS_MODEL_ID : STRIKE_DEFAULT_MODEL_ID;
@@ -99,8 +99,8 @@ export const AVAILABLE_MODELS: AIModel[] = [
     isOnline: false,
     maxTokens: 2048,
     temperature: 0.7,
-    webllmModelId: "Llama-3.2-3B-Instruct-q4f32_1-MLC",
-    sizeMB: 2951
+    webllmModelId: "Llama-3.2-3B-Instruct-q4f16_1-MLC",
+    sizeMB: 2263
   },
   {
     id: "openrouter-qwen-3-5-0-8b",
