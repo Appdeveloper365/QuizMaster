@@ -28,6 +28,10 @@ const prebuiltAppConfig = {
 let installed: Set<string>;
 let downloadCalls: string[] = [];
 let downloadFails = false;
+/** downloading: model ids the native side reports mid-download (watchdog tests). */
+let downloading: Set<string>;
+/** progressListeners: fire downloadProgress events from the mocked plugin. */
+let progressListeners: Array<(data: { modelId: string; progress: number; error?: string }) => void> = [];
 
 vi.mock("@capacitor/core", () => ({
   registerPlugin: (_name: string, impls?: { web?: unknown }) => {
@@ -35,7 +39,7 @@ vi.mock("@capacitor/core", () => ({
     return {
       isAvailable: async () => ({ available: true }),
       packStatus: async () => ({
-        packs: [{ modelId: MODEL_ID, packId: "pack", installed: installed.has(MODEL_ID), downloading: false, progress: installed.has(MODEL_ID) ? 1 : 0 }],
+        packs: [{ modelId: MODEL_ID, packId: "pack", installed: installed.has(MODEL_ID), downloading: downloading.has(MODEL_ID), progress: installed.has(MODEL_ID) ? 1 : 0 }],
       }),
       downloadPack: async ({ modelId }: { modelId: string }) => {
         downloadCalls.push(modelId);
@@ -43,7 +47,10 @@ vi.mock("@capacitor/core", () => ({
         installed.add(modelId);
       },
       localBaseURL: async () => ({ url: "capacitor://localhost/_ba-models/" }),
-      addListener: async () => ({ remove: async () => {} }),
+      addListener: async (_event: string, listener: (data: { modelId: string; progress: number; error?: string }) => void) => {
+        progressListeners.push(listener);
+        return { remove: async () => { progressListeners = progressListeners.filter((l) => l !== listener); } };
+      },
       ...(impls?.web ? {} : {}),
     };
   },
@@ -74,6 +81,8 @@ describe("buildAppConfigWithPacks on iOS", () => {
     installed = new Set();
     downloadCalls = [];
     downloadFails = false;
+    downloading = new Set();
+    progressListeners = [];
     setUA(true);
   });
   afterEach(() => vi.restoreAllMocks());
@@ -125,6 +134,8 @@ describe("strike loadWebLLM pack download on iOS", () => {
     installed = new Set();
     downloadCalls = [];
     downloadFails = false;
+    downloading = new Set();
+    progressListeners = [];
     setUA(true);
   });
 
@@ -155,6 +166,8 @@ describe("ensureModelPack app-wide dedupe (the mid-download crash fix)", () => {
     installed = new Set();
     downloadCalls = [];
     downloadFails = false;
+    downloading = new Set();
+    progressListeners = [];
     setUA(true);
   });
 
@@ -186,5 +199,57 @@ describe("ensureModelPack app-wide dedupe (the mid-download crash fix)", () => {
     downloadFails = false;
     await ensureModelPack(MODEL_ID);
     expect(downloadCalls).toEqual([MODEL_ID, MODEL_ID]);
+  });
+
+  it("resumes a live native download instead of starting a second one", async () => {
+    // The build-41 crash class: the web page was jetsam-killed at ~50% while
+    // the NATIVE AssetPackManager download kept running. After the page
+    // restart, ensureModelPack must see the in-flight download and WAIT on
+    // it — calling downloadPack() again would race a second download.
+    downloading.add(MODEL_ID);
+    const { ensureModelPack } = await import("@/shared/backgroundAssets");
+    let settled = false;
+    const task = ensureModelPack(MODEL_ID).then(() => {
+      settled = true;
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(downloadCalls).toEqual([]); // no second download started
+    expect(settled).toBe(false);
+    // The native download finishes and reports progress via the relay.
+    downloading.delete(MODEL_ID);
+    installed.add(MODEL_ID);
+    for (const listener of progressListeners) listener({ modelId: MODEL_ID, progress: 1 });
+    await task;
+    expect(downloadCalls).toEqual([]);
+    expect(settled).toBe(true);
+  });
+
+  it("throttles the progress relay to moved-progress events", async () => {
+    // Every raw relay event used to re-render the whole React tree; the
+    // render storm during the ~1 GB download is the memory churn that
+    // jetsam-killed the web process at ~50%. The shared listener must
+    // forward only moved progress (and at most one event per second).
+    downloading.add(MODEL_ID);
+    const { ensureModelPack, getPackProgress } = await import("@/shared/backgroundAssets");
+    const events: Array<number> = [];
+    window.addEventListener("qm-pack-progress", ((e: CustomEvent) => {
+      events.push(e.detail.progress);
+    }) as EventListener);
+    const task = ensureModelPack(MODEL_ID);
+    await new Promise((r) => setTimeout(r, 20));
+    for (const listener of progressListeners) {
+      listener({ modelId: MODEL_ID, progress: 0.1 });
+      listener({ modelId: MODEL_ID, progress: 0.1 }); // duplicate — throttled
+      listener({ modelId: MODEL_ID, progress: 0.05 }); // regression — not moved
+    }
+    expect(events.length).toBe(1); // only the first moved event forwarded
+    const state = getPackProgress(MODEL_ID);
+    expect(state?.fraction).toBeCloseTo(0.1);
+    // Finish the download.
+    for (const listener of progressListeners) listener({ modelId: MODEL_ID, progress: 1 });
+    installed.add(MODEL_ID);
+    downloading.delete(MODEL_ID);
+    await task;
+    window.removeEventListener("qm-pack-progress", (() => undefined) as EventListener);
   });
 });

@@ -82,6 +82,73 @@ export function refreshInstalledPacks(): void {
   installedPromise = null;
 }
 
+/* ── download-progress watchdog ──────────────────────────────────────────
+ * The mid-download blackout class (builds ≤ 41): the pack download reaches
+ * ~50%, the WKWebView web-content process is jetsam-killed, Capacitor
+ * restarts the page and the download begins again — a loop. The download
+ * itself runs NATIVELY (AssetPackManager), so the fix is to keep the web
+ * side quiet and RESILIENT:
+ *  • throttle the native progress relay before it crosses the bridge
+ *    (every update otherwise re-renders the whole React tree),
+ *  • track the last observed fraction + timestamp, so a caller whose page
+ *    was restarted can ask "is the native download still progressing?"
+ *    instead of blindly starting a second one.
+ */
+
+/** Minimum milliseconds between relayed progress events per model. */
+const PROGRESS_THROTTLE_MS = 1000;
+/** A download with no progress for this long is considered dead. */
+export const DOWNLOAD_STALL_MS = 120_000;
+
+/** Latest relayed fraction per model id (+ when it was last seen moving). */
+const progressState = new Map<string, { fraction: number; at: number }>();
+/** Throttle bookkeeping: last event forwarded to JS per model. */
+const lastEmitted = new Map<string, { fraction: number; at: number }>();
+let progressListener: { remove: () => Promise<void> } | null = null;
+let progressListenerWanted = false;
+
+function subscribeProgressListener(): void {
+  if (progressListener || typeof document === "undefined") return;
+  progressListenerWanted = true;
+  void (async () => {
+    try {
+      const { available } = await BackgroundAssets.isAvailable();
+      if (!available || !progressListenerWanted) return;
+      progressListener = await BackgroundAssets.addListener("downloadProgress", (data) => {
+        const now = Date.now();
+        const prev = progressState.get(data.modelId);
+        // Forward progress only when it MOVED (or 2s passed since the last
+        // forward) — a stalled stream must not re-render the UI every tick.
+        const moved = !prev || data.progress > prev.fraction;
+        if (moved) progressState.set(data.modelId, { fraction: data.progress, at: now });
+        const last = lastEmitted.get(data.modelId);
+        const stale = !last || now - last.at >= PROGRESS_THROTTLE_MS;
+        if ((moved && stale) || data.error || data.progress >= 1) {
+          lastEmitted.set(data.modelId, { fraction: data.progress, at: now });
+          window.dispatchEvent(
+            new CustomEvent("qm-pack-progress", {
+              detail: { modelId: data.modelId, progress: data.progress, error: data.error },
+            })
+          );
+        }
+      });
+    } catch {
+      /* plugin missing — the watchdog simply has no progress signal */
+    }
+  })();
+}
+
+/**
+ * Progress of a pack download as seen by THIS page: last fraction and
+ * timestamp, or null when no progress was ever observed. A page restart
+ * clears this map (module state) but the NATIVE download keeps running —
+ * that is exactly what ensureModelPack's stall check exploits.
+ */
+export function getPackProgress(modelId: string): { fraction: number; at: number } | null {
+  const state = progressState.get(modelId);
+  return state ? { ...state } : null;
+}
+
 /**
  * App-wide, serialized Background Assets pack preparation for a model.
  *
@@ -107,7 +174,13 @@ export function ensureModelPack(modelId: string): Promise<void> {
     task = packQueue
       .then(async () => {
         if (await isPackInstalled(modelId)) return;
-        await BackgroundAssets.downloadPack({ modelId });
+        // Watchdog resume: after a mid-download page restart the native
+        // AssetPackManager download is STILL RUNNING (it lives in the system
+        // daemon, not this page). Blindly calling downloadPack() again races
+        // a second ensureLocalAvailability against the first. Re-ask the
+        // native side for the pack's real status first: when a download is
+        // in flight AND still progressing, wait on it instead of restarting.
+        await resumeOrStart(modelId);
         refreshInstalledPacks(); // drop the stale "not installed" snapshot
       })
       // The queue chain must not reject (a failed model must not wedge later
@@ -126,11 +199,77 @@ export function ensureModelPack(modelId: string): Promise<void> {
   return task;
 }
 
+/**
+ * Start (or resume) the pack download with a stall watchdog. Returns when
+ * the pack is installed. A download whose progress has not moved for
+ * DOWNLOAD_STALL_MS is treated as dead: the promise rejects so a later
+ * caller can retry — better a visible error than an infinite stall.
+ */
+async function resumeOrStart(modelId: string): Promise<void> {
+  subscribeProgressListener();
+  progressState.delete(modelId); // fresh observation window for this attempt
+  // Resume check: is the native side already downloading this pack?
+  let downloading = false;
+  try {
+    const { packs } = await BackgroundAssets.packStatus({ modelIds: [modelId] });
+    downloading = packs.some((p) => p.modelId === modelId && p.downloading && !p.installed);
+  } catch {
+    /* no status — fall through to a plain download */
+  }
+  if (downloading) {
+    // The native download survived (at least) this page restart. Wait for
+    // its progress stream instead of issuing a competing download.
+    await waitForNativeDownload(modelId);
+    return;
+  }
+  await BackgroundAssets.downloadPack({ modelId });
+}
+
+/** Await a live native download until it finishes or its progress stalls. */
+async function waitForNativeDownload(modelId: string): Promise<void> {
+  const deadline = () => Date.now() + DOWNLOAD_STALL_MS;
+  let last = Date.now();
+  let lastFraction = -1;
+  for (;;) {
+    // Re-check the installed snapshot first (the download may have finished
+    // between polls).
+    refreshInstalledPacks();
+    if (await isPackInstalled(modelId).catch(() => false)) return;
+    const state = getPackProgress(modelId);
+    if (state) {
+      if (state.fraction > lastFraction) {
+        lastFraction = state.fraction;
+        last = Date.now();
+      }
+      if (Date.now() - last > DOWNLOAD_STALL_MS) {
+        throw new Error(
+          `Model pack download stalled at ${Math.round(lastFraction * 100)}% (no progress for ${Math.round(DOWNLOAD_STALL_MS / 1000)}s).`
+        );
+      }
+    } else if (Date.now() > deadline()) {
+      // No progress signal at all (listener not up yet): give the native
+      // download one more status poll before declaring it dead.
+      let stillDownloading = false;
+      try {
+        const { packs } = await BackgroundAssets.packStatus({ modelIds: [modelId] });
+        stillDownloading = packs.some((p) => p.modelId === modelId && p.downloading);
+      } catch { /* treat as dead */ }
+      if (!stillDownloading) return; // finished (or never started) — re-check below
+      throw new Error(`Model pack download stalled (no progress signal for ${Math.round(DOWNLOAD_STALL_MS / 1000)}s).`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    refreshInstalledPacks();
+    if (await isPackInstalled(modelId).catch(() => false)) return;
+  }
+}
+
 /** Test helper: forget in-flight pack downloads (fresh process semantics). */
 export function clearPackDownloadsForTest(): void {
   packDownloads.clear();
   packQueue = Promise.resolve();
   installedPromise = null;
+  progressState.clear();
+  lastEmitted.clear();
 }
 
 /**

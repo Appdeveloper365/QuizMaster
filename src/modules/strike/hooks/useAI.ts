@@ -29,7 +29,6 @@ import {
 import { loadAISettings, loadAskedPrompts, loadOpenRouterKey, loadSubjectFacts, recordPrompt, recordQuestionFact, saveAISettings, saveOpenRouterKey, loadQuestionHistory, saveQuestionHistory, clearQuestionMemory } from "../lib/storage";
 import { QUESTION_ASPECTS, factKeyForQuestion } from "../lib/quizGeneration";
 import { findSemanticDuplicateNonBlocking } from "@/shared/embeddings";
-import { BackgroundAssets } from "@/shared/backgroundAssets";
 import { isSharedEngineBroken, clearSharedEngineBroken, isSharedEngineReady, sweepRetiredResidentModels } from "@/shared/webllmEngine";
 import type { AIProgress, AIProvider, AISettings, Difficulty, HintResult, Question, QuestionHistoryItem } from "../types";
 
@@ -105,32 +104,31 @@ export function useAI() {
   // native plugin streams fractions per model; relay them into the progress
   // text so the UI shows real pack-download percentages instead of sitting
   // on "Downloading & caching model… 0%".
+  //
+  // The listener lives in @/shared/backgroundAssets (subscribed ONCE per
+  // page, throttled to moved-progress events) and rebroadcasts through a
+  // "qm-pack-progress" window event — this hook only renders it. Throttling
+  // matters: every raw relay event used to re-render the whole tree, and a
+  // re-render storm during the ~1 GB download is exactly the memory churn
+  // that jetsam-killed the web-content process at ~50%.
   useEffect(() => {
-    let remove: (() => void) | undefined;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const { available } = await BackgroundAssets.isAvailable();
-        if (!available || cancelled) return;
-        const listener = await BackgroundAssets.addListener("downloadProgress", (data) => {
-          if (data.modelId !== loadAISettings().webllmModel) return;
-          setProgress((prev) =>
-            prev.model === data.modelId && prev.status !== "ready" && prev.status !== "error"
-              ? {
-                  ...prev,
-                  progress: data.error ? 0 : data.progress,
-                  text: data.error
-                    ? `Model pack download failed: ${data.error}`
-                    : `Downloading model pack via Background Assets… ${Math.round(data.progress * 100)}%`,
-                }
-              : prev
-          );
-        });
-        if (cancelled) void listener.remove();
-        else remove = () => void listener.remove();
-      } catch { /* plugin missing — progress stays on the generic text */ }
-    })();
-    return () => { cancelled = true; remove?.(); };
+    const onPackProgress = (event: Event) => {
+      const data = (event as CustomEvent<{ modelId: string; progress: number; error?: string }>).detail;
+      if (!data || data.modelId !== loadAISettings().webllmModel) return;
+      setProgress((prev) =>
+        prev.model === data.modelId && prev.status !== "ready" && prev.status !== "error"
+          ? {
+              ...prev,
+              progress: data.error ? 0 : data.progress,
+              text: data.error
+                ? `Model pack download failed: ${data.error}`
+                : `Downloading model pack via Background Assets… ${Math.round(data.progress * 100)}%`,
+            }
+          : prev
+      );
+    };
+    window.addEventListener("qm-pack-progress", onPackProgress);
+    return () => window.removeEventListener("qm-pack-progress", onPackProgress);
   }, []);
 
   const updateSettings = useCallback((patch: Partial<AISettings>) => {
