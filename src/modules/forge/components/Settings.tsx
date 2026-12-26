@@ -254,7 +254,7 @@ export default function Settings(p: Props) {
           <div className="flex items-start gap-3 rounded-2xl bg-white/[0.04] px-3 py-3">
             <Smartphone className="mt-0.5 h-5 w-5 shrink-0 text-violet-300" />
             <p className="text-[13px] leading-relaxed text-white/60">
-              BrainForge is a PWA — install it and it behaves like a native APK (icon, fullscreen, offline).
+              QuizMaster is a PWA — install it and it behaves like a native APK (icon, fullscreen, offline).
               {p.canInstall ? " Tap below to install right now." : " On Android Chrome: menu → “Install app” / “Add to Home screen”. For a signed APK file, wrap this URL with PWABuilder (pwabuilder.com) or Bubblewrap (TWA) — no code changes needed."}
             </p>
           </div>

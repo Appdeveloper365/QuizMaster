@@ -22,10 +22,10 @@ export default function Results(p: Props) {
   const difficulty = p.result.difficulty === "easy" ? "Simple" : p.result.difficulty;
 
   async function share() {
-    const text = `I scored ${p.result.score} in BrainForge (${p.result.correct}/${p.result.total} correct, Grade ${g.grade})! Can you beat me?`;
+    const text = `I scored ${p.result.score} in QuizMaster (${p.result.correct}/${p.result.total} correct, Grade ${g.grade})! Can you beat me?`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: "BrainForge Quiz", text });
+        await navigator.share({ title: "QuizMaster", text });
       } else {
         await navigator.clipboard.writeText(text);
       }

@@ -17,8 +17,8 @@ const THEME_COLORS: Record<ModuleId | "home", string> = {
 
 // Browser tab / recents title per shell so the tab bar always names the module.
 const TITLES: Record<ModuleId | "home", string> = {
-  home: "QuizMaster — AI Quiz Arena",
-  forge: "BrainForge — QuizMaster",
+  home: "QuizMaster — AI Trivia",
+  forge: "Quiz — QuizMaster",
   info: "App Info — QuizMaster",
 };
 

@@ -43,19 +43,19 @@ describe("QuizMaster shell", () => {
     for (let attempt = 0; attempt < 25 && !host.textContent; attempt++) {
       await new Promise((r) => setTimeout(r, 20));
     }
-    for (const name of ["BrainForge", "App Info"]) {
+    for (const name of ["Trivia", "App Info"]) {
       expect(host.textContent).toContain(name);
     }
   });
 
-  it("mounts BrainForge and gets back to Home", async () => {
+  it("mounts the quiz module and gets back to Home", async () => {
     const host = mountShell();
-    await click(host, /BrainForge/);
-    expect(document.body.textContent?.toLowerCase()).toContain("brainforge");
+    await click(host, /Trivia/);
+    expect(document.body.textContent?.toLowerCase()).toContain("ai quiz");
     const back = [...document.body.querySelectorAll("button")].find((b) => /home/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
     expect(back, "a way back to Home").toBeTruthy();
     back?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await new Promise((r) => setTimeout(r, 40));
-    expect(document.body.textContent).toContain("BrainForge");
+    expect(document.body.textContent).toContain("Trivia");
   });
 });

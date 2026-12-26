@@ -270,7 +270,7 @@ export default function App({ onBack }: { onBack?: () => void }) {
     <div className="forge-app">
       <main className="min-h-dvh bg-[#171b16] px-3 py-5 text-[#252a22] sm:px-6 sm:py-8">
       <section className="mx-auto max-w-3xl rounded-[30px] border border-[#d8dcd2] bg-[#f7f8f3] p-5 shadow-[0_22px_70px_rgba(0,0,0,0.22)] sm:p-9">
-        <h1 className="font-display mb-5 text-xl font-extrabold uppercase tracking-[0.1em] text-[#697064]">BrainForge quiz</h1>
+        <h1 className="font-display mb-5 text-xl font-extrabold uppercase tracking-[0.1em] text-[#697064]">AI Quiz</h1>
 
         {onBack && (
           <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-[#737a6c] transition hover:text-[#4a5148]">

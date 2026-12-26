@@ -5,7 +5,7 @@ import { deleteTriviaCache, formatCacheSize } from "@/shared/triviaCache";
 const MODULES = [
   {
     id: "forge",
-    name: "BrainForge",
+    name: "Trivia",
     eye: "AI Quiz",
     desc: "Instant AI trivia with on-device WebLLM and OpenRouter, fully private and offline-first.",
     join: "Start your quiz",
@@ -77,9 +77,6 @@ export function Home({ onEnter }: { onEnter: (id: string) => void }) {
           <Bot size={16} />
           <span>QuizMaster</span>
         </span>
-        <h1 className="quizhome-title">
-          Start <span>your quiz</span>
-        </h1>
       </div>
 
       <div className="quizhome-cache">

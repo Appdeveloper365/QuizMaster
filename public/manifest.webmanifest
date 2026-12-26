@@ -1,7 +1,7 @@
 {
-  "name": "QuizMaster — AI Quiz Arena",
+  "name": "QuizMaster — AI Trivia",
   "short_name": "QuizMaster",
-  "description": "An AI quiz arena with a tactical campaign (SageStrike) and an on-device arena (BrainForge), grounded in live sources.",
+  "description": "AI trivia about any subject, grounded in live reference sources. Generated privately on your device with WebLLM.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

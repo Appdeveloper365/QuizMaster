@@ -593,7 +593,7 @@ export async function chatWithAI(
   messages: ChatMsg[],
   onToken?: (t: string) => void
 ): Promise<string> {
-  const sys: ChatMsg = { role: "system", content: "You are Forge, the BrainForge AI quiz coach. Helpful, concise, encouraging. Explain quiz concepts simply." };
+  const sys: ChatMsg = { role: "system", content: "You are the QuizMaster AI quiz coach. Helpful, concise, encouraging. Explain quiz concepts simply." };
   const full = [sys, ...messages];
   const order: ProviderId[] = [ctx.provider, "webllm", "openrouter"].filter((v, i, a) => a.indexOf(v) === i) as ProviderId[];
   let lastErr: unknown = null;
