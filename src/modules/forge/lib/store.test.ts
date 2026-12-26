@@ -25,9 +25,9 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-describe("Forge: default model is the Gemma 4 on-device model", () => {
-  it("defaults to gemma-4-E2B (the current default, same model as SageStrike)", () => {
-    expect(DEFAULT_SETTINGS.webllmModel).toBe("gemma-4-E2B-it-q4f16_1-MLC");
+describe("Forge: default model is the Qwen3.5-2B on-device model", () => {
+  it("defaults to Qwen3.5-2B (the current default, same model as SageStrike)", () => {
+    expect(DEFAULT_SETTINGS.webllmModel).toBe("Qwen3.5-2B-q4f16_1-MLC");
     // Retired Qwen/Llama builds must no longer be the default.
     expect(DEFAULT_SETTINGS.webllmModel).not.toBe("Qwen3.5-4B-q4f16_1-MLC");
     expect(DEFAULT_SETTINGS.webllmModel).not.toBe("Llama-3.2-3B-Instruct-q4f16_1-MLC");
@@ -35,7 +35,12 @@ describe("Forge: default model is the Gemma 4 on-device model", () => {
 
   it("migrates a persisted retired model to the current default", () => {
     localStorage.setItem("bf_settings_v1", JSON.stringify({ webllmModel: "Qwen3.5-4B-q4f16_1-MLC" }));
-    expect(loadSettings().webllmModel).toBe("gemma-4-E2B-it-q4f16_1-MLC");
+    expect(loadSettings().webllmModel).toBe("Qwen3.5-2B-q4f16_1-MLC");
+  });
+
+  it("migrates the retired Gemma 4 E2B default to Qwen3.5-2B", () => {
+    localStorage.setItem("bf_settings_v1", JSON.stringify({ webllmModel: "gemma-4-E2B-it-q4f16_1-MLC" }));
+    expect(loadSettings().webllmModel).toBe("Qwen3.5-2B-q4f16_1-MLC");
   });
 });
 

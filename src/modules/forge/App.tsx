@@ -64,11 +64,17 @@ export default function App({ onBack }: { onBack?: () => void }) {
     if (!booted) {
       booted = true;
       void webllm.initBundled();
-      // Keep the model resident across reloads: when the shared engine is
-      // empty but a model was loaded last session, load the SAME model back
-      // (no user interaction). Falls through to the background precache when
-      // nothing was persisted.
-      void webllm.restoreResident().then((restored) => {
+      // Retired-model sweep FIRST: a persisted resident target of only
+      // retired models (e.g. Gemma 4 E2B from an earlier build) must not be
+      // restored next to the current default, and the old Background Assets
+      // pack must not be queued for re-download.
+      void webllm.sweepRetiredModels().then(() =>
+        // Keep the model resident across reloads: when the shared engine is
+        // empty but a model was loaded last session, load the SAME model back
+        // (no user interaction). Falls through to the background precache when
+        // nothing was persisted.
+        webllm.restoreResident(),
+      ).then((restored) => {
         if (!restored) void webllm.startBackgroundPrecache();
       });
     }

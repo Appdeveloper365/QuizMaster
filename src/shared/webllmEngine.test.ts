@@ -16,6 +16,9 @@ import {
   reclaimOrphanedEngine,
   releaseSharedEngine,
   restoreResidentModel,
+  setResidentTargetModels,
+  sweepRetiredResidentModels,
+  clearSweepFlagForTest,
 } from "./webllmEngine";
 
 function fakeEngine(overrides: Record<string, unknown> = {}) {
@@ -316,5 +319,32 @@ describe("Shared engine keep-resident (iOS permanent model)", () => {
     const restored = await restoreResidentModel(create);
     expect(restored).toBeNull();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("sweepRetiredResidentModels drops a persisted Gemma 4 target (retired model)", async () => {
+    // Simulate an older build having persisted the retired Gemma 4 E2B as
+    // the resident model: after the sweep the restore path must fall through
+    // to the current default instead of loading Gemma 4 back.
+    setResidentTargetModels(["gemma-4-E2B-it-q4f16_1-MLC"]);
+    expect(readPersistedResidentModels()).toEqual(["gemma-4-E2B-it-q4f16_1-MLC"]);
+    // The sweep is once-per-process (like the real launch): reset the flag.
+    clearSweepFlagForTest();
+
+    sweepRetiredResidentModels();
+
+    expect(getResidentTargetModels()).toEqual([]);
+    expect(readPersistedResidentModels()).toEqual([]);
+    const create = vi.fn(async () => fakeEngine());
+    expect(await restoreResidentModel(create)).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("sweepRetiredResidentModels keeps a mixed target containing the current model", async () => {
+    setResidentTargetModels(["gemma-4-E2B-it-q4f16_1-MLC", "Qwen3.5-2B-q4f16_1-MLC"]);
+    clearSweepFlagForTest();
+    sweepRetiredResidentModels();
+    // The current model survives the sweep in both memory and storage.
+    expect(readPersistedResidentModels()).toEqual(["Qwen3.5-2B-q4f16_1-MLC"]);
+    expect(getResidentTargetModels()).toContain("Qwen3.5-2B-q4f16_1-MLC");
   });
 });

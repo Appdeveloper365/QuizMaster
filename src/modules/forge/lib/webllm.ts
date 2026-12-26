@@ -10,6 +10,7 @@ import {
   restoreResidentModel,
   beginSharedRequest,
   endSharedRequest,
+  sweepRetiredResidentModels,
 } from "@/shared/webllmEngine";
 
 /* ─────────────────────────────────────────────────────────────
@@ -58,10 +59,10 @@ function detectSafari(): { safari: boolean; ios: boolean } {
 
 export const MODELS: ModelSpec[] = [
   {
-    id: "gemma-4-E2B-it-q4f16_1-MLC",
-    label: "Gemma 4 · E2B",
-    family: "Gemma 4",
-    sizeMB: 2700,
+    id: "Qwen3.5-2B-q4f16_1-MLC",
+    label: "Qwen3.5 · 2B",
+    family: "Qwen3.5",
+    sizeMB: 2200,
     tier: "primary",
     blurb: "Default — same model SageStrike uses. Downloads on demand.",
   },
@@ -92,6 +93,14 @@ export const MODELS: ModelSpec[] = [
 ];
 
 export const PRIMARY_IDS = MODELS.filter((m) => m.tier === "primary").map((m) => m.id);
+
+/**
+ * Retired on-device models. The Gemma 4 E2B Background Assets pack may still
+ * be installed on devices from earlier builds: without a sweep its persisted
+ * resident target would restore it after a reload, and bf_precache_v1 would
+ * queue its pack for a background download next to the current default.
+ */
+const RETIRED_MODEL_IDS = ["gemma-4-E2B-it-q4f16_1-MLC"];
 
 type Listener = () => void;
 
@@ -318,6 +327,43 @@ class WebLLMManager {
       }
       return engine;
     };
+  }
+
+  /**
+   * Retired-model sweep (once per launch, before any restore/precache):
+   *  • drop a persisted resident target that offers ONLY retired models, so
+   *    restoreResident()/restoreResidentWebLLM() cannot load Gemma 4 back;
+   *  • delete the retired model's WebLLM cache copies (iOS) and its
+   *    bf_precache_v1 record, so nothing queues its Background Assets pack.
+   *  The pack itself is unattached in App Store Connect with the new build;
+   *  iOS prunes it — no runtime path references it anymore.
+   */
+  private retiredSwept = false;
+  async sweepRetiredModels(): Promise<void> {
+    if (this.retiredSwept) return;
+    this.retiredSwept = true;
+    sweepRetiredResidentModels();
+    if (!isIOSPlatform()) return;
+    const lib = await this.loadLib().catch(() => null);
+    if (!lib) return;
+    const deleteModelAllInfoInCache = lib.deleteModelAllInfoInCache ?? lib.default?.deleteModelAllInfoInCache;
+    for (const id of RETIRED_MODEL_IDS) {
+      if (!(await isPackInstalled(id).catch(() => false))) continue;
+      const appConfig = await buildAppConfigWithPacks(lib.prebuiltAppConfig).catch(() => lib.prebuiltAppConfig);
+      if (typeof deleteModelAllInfoInCache === "function") {
+        await deleteModelAllInfoInCache(id, appConfig).catch(() => undefined);
+      }
+      try {
+        const raw = localStorage.getItem("bf_precache_v1");
+        if (raw) {
+          const obj = JSON.parse(raw);
+          if (obj[id]) {
+            delete obj[id];
+            localStorage.setItem("bf_precache_v1", JSON.stringify(obj));
+          }
+        }
+      } catch { /* noop */ }
+    }
   }
 
   private reportProgress(p: any, fallbackId: string) {

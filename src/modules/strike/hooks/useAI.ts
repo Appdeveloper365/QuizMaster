@@ -30,7 +30,7 @@ import { loadAISettings, loadAskedPrompts, loadOpenRouterKey, loadSubjectFacts, 
 import { QUESTION_ASPECTS, factKeyForQuestion } from "../lib/quizGeneration";
 import { findSemanticDuplicateNonBlocking } from "@/shared/embeddings";
 import { BackgroundAssets } from "@/shared/backgroundAssets";
-import { isSharedEngineBroken, clearSharedEngineBroken, isSharedEngineReady } from "@/shared/webllmEngine";
+import { isSharedEngineBroken, clearSharedEngineBroken, isSharedEngineReady, sweepRetiredResidentModels } from "@/shared/webllmEngine";
 import type { AIProgress, AIProvider, AISettings, Difficulty, HintResult, Question, QuestionHistoryItem } from "../types";
 
 interface NetworkInformation { saveData?: boolean; effectiveType?: string; }
@@ -217,6 +217,10 @@ export function useAI() {
     let active = true;
     void (async () => {
       if (!settings.autoPreload || !supportsWebGPU()) return;
+      // Retired-model sweep: a persisted resident target of only retired
+      // models (e.g. Gemma 4 E2B from an earlier build) must not be restored
+      // next to the current default. (Forge runs the same sweep at its boot.)
+      sweepRetiredResidentModels();
       // Real adapter probe (BrainForge's design): `navigator.gpu` alone is
       // not proof WebGPU works. Ask for an actual adapter before committing
       // to a 2.7 GB load — a false "idle" beats a doomed load that tears

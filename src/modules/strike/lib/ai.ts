@@ -23,15 +23,15 @@ import {
 } from "@/shared/webllmEngine";
 
 export const WEBLLM_MODELS = [
-  { id: "gemma-4-E2B-it-q4f16_1-MLC", name: "Gemma 4 · E2B", note: "Single on-device model · about 2.7 GB download", badge: "Fast" },
+  { id: "Qwen3.5-2B-q4f16_1-MLC", name: "Qwen3.5 · 2B", note: "Single on-device model · about 2.2 GB download", badge: "Fast" },
 ];
 
-// Single on-device model used for all question generation. Gemma 4 E2B is the
-// current WebLLM-supported Gemma at a size that stays practical on-device.
+// Single on-device model used for all question generation. Qwen3.5-2B is the
+// current default at a size that stays practical on-device.
 // On iOS it ships as an App Store Background Assets pack that loads from the
 // same-origin /_ba-models/ path with no HuggingFace dependency; it runs above
 // the historical 1 GB iOS limit as a TestFlight trial (IOS_TRIAL_MODEL_IDS).
-export const WEBLLM_FAST_MODEL = isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "gemma-4-E2B-it-q4f16_1-MLC";
+export const WEBLLM_FAST_MODEL = isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "Qwen3.5-2B-q4f16_1-MLC";
 
 export const OPENROUTER_MODELS = [
   { id: "qwen/qwen3.5-9b", name: "Qwen3.5 9B", note: "Fast, low-latency helper" },
@@ -685,7 +685,7 @@ export async function generateOneWithWebLLM(
   return webLLMQuestionOnce(model, subject, difficulty, research, excludePrompts, facetIndex, reinforceTopic, steer);
 }
 
-// Single-model mode: one resident Gemma 4 model handles question generation.
+// Single-model mode: one resident Qwen3.5-2B model handles question generation.
 export async function generateOneWithOpenRouter(
   key: string,
   model: string,

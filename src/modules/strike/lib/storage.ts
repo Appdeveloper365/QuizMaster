@@ -67,7 +67,7 @@ export function loadAISettings(): AISettings {
     // Keep the SAME allowed set as BrainForge so both modules share one engine
     // without a model swap (see forge/lib/store.ts).
     const IOS_SAFE_MODELS = new Set([
-      "gemma-4-E2B-it-q4f16_1-MLC",
+      "Qwen3.5-2B-q4f16_1-MLC",
       "Qwen3.5-0.8B-q4f16_1-MLC",
       "Qwen3-1.7B-q4f16_1-MLC",
       "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",

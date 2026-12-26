@@ -23,13 +23,13 @@ PROJECT_DIR="$PWD"
 BUNDLE_PREFIX=com-appdeveloper365-quizmaster-models
 
 # iOS-safe tiers per src/modules/forge/lib/webllm.ts (IOS_SAFE_MODEL_MB = 1000),
-# plus the Gemma 4 E2B trial model (IOS_TRIAL_MODEL_IDS) being validated on
+# plus the Qwen3.5-2B trial model (IOS_TRIAL_MODEL_IDS) being validated on
 # TestFlight hardware despite its size.
 IOS_SAFE_IDS=(
-  "gemma-4-E2B-it-q4f16_1-MLC"
+  "Qwen3.5-2B-q4f16_1-MLC"
 )
 ALL_IDS=(
-  "gemma-4-E2B-it-q4f16_1-MLC"
+  "Qwen3.5-2B-q4f16_1-MLC"
   "gemma3-1b-it-q4f16_1-MLC"
   "gemma-2-2b-it-q4f16_1-MLC"
   "gemma-2-9b-it-q4f16_1-MLC"

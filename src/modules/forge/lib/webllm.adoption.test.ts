@@ -55,6 +55,8 @@ import {
   releaseSharedEngine,
 } from "@/shared/webllmEngine";
 
+const QWEN = "Qwen3.5-2B-q4f16_1-MLC";
+
 describe("Forge ensureModel adopts the shared engine instead of reloading", () => {
   let webllm: any;
 
@@ -87,6 +89,9 @@ describe("Forge ensureModel adopts the shared engine instead of reloading", () =
     await releaseSharedEngine(undefined, undefined, { keepResident: false });
     ({ webllm } = await import("./webllm"));
     await webllm.probe;
+    // The singleton's retired-model sweep is once-per-instance; reset it so
+    // each test starts from a clean persisted state.
+    webllm.retiredSwept = false;
   });
 
   afterEach(async () => {
@@ -94,29 +99,29 @@ describe("Forge ensureModel adopts the shared engine instead of reloading", () =
   });
 
   it("adopts a resident model BrainForge offers without reloading the GPU", async () => {
-    // SageStrike loaded Gemma 4 E2B into the shared engine.
+    // SageStrike loaded Qwen3.5-2B into the shared engine.
     const resident = fakeEngineInstance();
-    await ensureSharedModels(["gemma-4-E2B-it-q4f16_1-MLC"], { create: async () => resident });
+    await ensureSharedModels([QWEN], { create: async () => resident });
 
     // BrainForge's saved default on iOS is the SAME model — ensureModel must
     // be a no-op: no reload, no unload, engine untouched.
-    await webllm.ensureModel("gemma-4-E2B-it-q4f16_1-MLC");
+    await webllm.ensureModel(QWEN);
     expect(resident.reload).not.toHaveBeenCalled();
     expect(resident.unload).not.toHaveBeenCalled();
     expect(getSharedEngine()).toBe(resident);
-    expect(getSharedEngineModels()).toEqual(["gemma-4-E2B-it-q4f16_1-MLC"]);
-    expect(webllm.readyModelId).toBe("gemma-4-E2B-it-q4f16_1-MLC");
+    expect(getSharedEngineModels()).toEqual([QWEN]);
+    expect(webllm.readyModelId).toBe(QWEN);
   });
 
   it("adopts a DIFFERENT resident model BrainForge also offers, no reload", async () => {
-    // SageStrike loaded the small Gemma 3 1B; BrainForge's user saved Gemma 4.
+    // SageStrike loaded the small Gemma 3 1B; BrainForge's user saved Qwen.
     // (activeId is reset first: the manager singleton survives releaseShared
     // Engine() between tests, mirroring a fresh module mount in the app.)
     webllm.activeId = null;
     const resident = fakeEngineInstance();
     await ensureSharedModels(["gemma3-1b-it-q4f16_1-MLC"], { create: async () => resident });
 
-    await webllm.ensureModel("gemma-4-E2B-it-q4f16_1-MLC");
+    await webllm.ensureModel(QWEN);
     // Zero GPU churn: the resident model stays, forge adopts it.
     expect(resident.reload).not.toHaveBeenCalled();
     expect(resident.unload).not.toHaveBeenCalled();
@@ -127,16 +132,16 @@ describe("Forge ensureModel adopts the shared engine instead of reloading", () =
   });
 
   it("explicit user picks bypass adoption and reload to the chosen model", async () => {
-    // The user picked Gemma 4 E2B in Settings while Gemma 3 1B is resident:
+    // The user picked Qwen3.5-2B in Settings while Gemma 3 1B is resident:
     // the explicit choice must win — adoption is only for automatic paths.
-    // (Gemma 4 is an iOS trial model, so the size guard allows it here.)
+    // (Qwen3.5-2B is an iOS trial model, so the size guard allows it here.)
     webllm.activeId = null;
     const resident = fakeEngineInstance();
     await ensureSharedModels(["gemma3-1b-it-q4f16_1-MLC"], { create: async () => resident });
 
-    await webllm.ensureModel("gemma-4-E2B-it-q4f16_1-MLC", { explicit: true });
-    expect(resident.reload).toHaveBeenCalledWith(["gemma-4-E2B-it-q4f16_1-MLC"], expect.any(Array));
-    expect(getSharedEngineModels()).toEqual(["gemma-4-E2B-it-q4f16_1-MLC"]);
+    await webllm.ensureModel(QWEN, { explicit: true });
+    expect(resident.reload).toHaveBeenCalledWith([QWEN], expect.any(Array));
+    expect(getSharedEngineModels()).toEqual([QWEN]);
   });
 
   it("still reloads when the resident model is NOT one BrainForge offers", async () => {
@@ -148,8 +153,8 @@ describe("Forge ensureModel adopts the shared engine instead of reloading", () =
     await ensureSharedModels(["Some-Other-Model-q4f16_1-MLC"], { create: async () => resident });
     const held = getSharedEngine();
 
-    await webllm.ensureModel("gemma-4-E2B-it-q4f16_1-MLC");
-    expect((held as any).reload).toHaveBeenCalledWith(["gemma-4-E2B-it-q4f16_1-MLC"], expect.any(Array));
-    expect(getSharedEngineModels()).toEqual(["gemma-4-E2B-it-q4f16_1-MLC"]);
+    await webllm.ensureModel(QWEN);
+    expect((held as any).reload).toHaveBeenCalledWith([QWEN], expect.any(Array));
+    expect(getSharedEngineModels()).toEqual([QWEN]);
   });
 });

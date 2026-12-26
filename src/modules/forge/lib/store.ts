@@ -13,15 +13,16 @@ export const DEFAULT_SETTINGS: Settings = {
   openrouterKey: "",
   openrouterModel: "openrouter/free",
   // Same on-device model as SageStrike so both modules share one engine
-  // without a model swap (Gemma 4 E2B on every platform).
-  webllmModel: isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "gemma-4-E2B-it-q4f16_1-MLC",
+  // without a model swap (Qwen3.5-2B on every platform).
+  webllmModel: isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "Qwen3.5-2B-q4f16_1-MLC",
   sound: true,
 };
 
 /** On-device models this build offers. Anything outside this set (old
- *  Qwen/Llama defaults, retired builds) is migrated to the current default. */
+ *  Gemma/Qwen/Llama defaults, retired builds) is migrated to the current
+ *  default. */
 const OFFERED_MODELS = new Set([
-  "gemma-4-E2B-it-q4f16_1-MLC",
+  "Qwen3.5-2B-q4f16_1-MLC",
   "gemma3-1b-it-q4f16_1-MLC",
   "gemma-2-2b-it-q4f16_1-MLC",
   "gemma-2-9b-it-q4f16_1-MLC",
@@ -41,7 +42,7 @@ export function loadSettings(): Settings {
     // On iOS, migrate oversized saved models to the shared iOS default so
     // both modules stay on one engine without a swap.
     const IOS_SAFE_MODELS = new Set([
-      "gemma-4-E2B-it-q4f16_1-MLC",
+      "Qwen3.5-2B-q4f16_1-MLC",
       "gemma3-1b-it-q4f16_1-MLC",
       "Qwen3.5-0.8B-q4f16_1-MLC",
       "Qwen3-1.7B-q4f16_1-MLC",

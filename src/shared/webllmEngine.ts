@@ -67,6 +67,36 @@ export function readPersistedResidentModels(): string[] {
   }
 }
 
+/**
+ * Retire the previous default model (Gemma 4 E2B): the broker's persisted
+ * resident target would otherwise restore it after a page reload and the
+ * forge's bf_precache_v1 record would queue its Background Assets pack for
+ * re-download — the old model "coming back" next to Qwen3.5-2B. Called once
+ * per launch (both modules route through here); drops any persisted target
+ * that offers ONLY retired models.
+ */
+const RETIRED_MODEL_IDS = new Set(["gemma-4-E2B-it-q4f16_1-MLC"]);
+let retiredSwept = false;
+/** Test helper: allow another sweep in the same process. */
+export function clearSweepFlagForTest(): void {
+  retiredSwept = false;
+}
+export function sweepRetiredResidentModels(): void {
+  if (retiredSwept) return;
+  retiredSwept = true;
+  // Sweep the PERSISTED target (what a page reload would restore) — not the
+  // in-memory one: a retired model can legitimately be resident RIGHT NOW
+  // (loaded this session); it just must not be re-restored after a reload.
+  if (readPersistedResidentModels().some((id) => RETIRED_MODEL_IDS.has(id))) {
+    const kept = readPersistedResidentModels().filter((id) => !RETIRED_MODEL_IDS.has(id));
+    persistResidentTarget(kept);
+    // Keep the in-memory target consistent unless a live engine still needs it.
+    if (residentTarget.every((id) => RETIRED_MODEL_IDS.has(id))) {
+      residentTarget = kept;
+    }
+  }
+}
+
 /** Forget the resident target (test/teardown helper). */
 export function clearResidentTargetModels(): void {
   residentTarget = [];
