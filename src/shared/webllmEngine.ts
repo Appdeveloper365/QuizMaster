@@ -75,7 +75,7 @@ export function readPersistedResidentModels(): string[] {
  * per launch (both modules route through here); drops any persisted target
  * that offers ONLY retired models.
  */
-const RETIRED_MODEL_IDS = new Set(["gemma-4-E2B-it-q4f16_1-MLC"]);
+const RETIRED_MODEL_IDS = new Set(["gemma-4-E2B-it-q4f16_1-MLC", "Qwen3.5-2B-q4f16_1-MLC"]);
 let retiredSwept = false;
 /** Test helper: allow another sweep in the same process. */
 export function clearSweepFlagForTest(): void {

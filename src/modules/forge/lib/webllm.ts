@@ -59,10 +59,10 @@ function detectSafari(): { safari: boolean; ios: boolean } {
 
 export const MODELS: ModelSpec[] = [
   {
-    id: "Qwen3.5-2B-q4f16_1-MLC",
-    label: "Qwen3.5 · 2B",
-    family: "Qwen3.5",
-    sizeMB: 2200,
+    id: "Llama-3.2-3B-Instruct-q4f32_1-MLC",
+    label: "Llama 3.2 · 3B",
+    family: "Llama 3.2",
+    sizeMB: 2951,
     tier: "primary",
     blurb: "Default on-device model. Downloads on demand.",
   },
@@ -100,7 +100,7 @@ export const PRIMARY_IDS = MODELS.filter((m) => m.tier === "primary").map((m) =>
  * resident target would restore it after a reload, and bf_precache_v1 would
  * queue its pack for a background download next to the current default.
  */
-const RETIRED_MODEL_IDS = ["gemma-4-E2B-it-q4f16_1-MLC"];
+const RETIRED_MODEL_IDS = ["gemma-4-E2B-it-q4f16_1-MLC", "Qwen3.5-2B-q4f16_1-MLC"];
 
 type Listener = () => void;
 

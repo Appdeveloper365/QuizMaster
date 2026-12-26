@@ -8,8 +8,8 @@
  *   node scripts/fetch-model.mjs [modelId ...] [--dry-run]
  *   npm run fetch:model [-- --dry-run]
  *
- * Defaults to SageStrike's single on-device model:
- * Qwen3.5-2B (Qwen3.5-2B-q4f16_1-MLC).
+ * Defaults to the app's single on-device model:
+ * Llama 3.2 3B (Llama-3.2-3B-Instruct-q4f32_1-MLC).
  *
  * Model URLs are read from the INSTALLED copy of @mlc-ai/web-llm
  * (prebuiltAppConfig), so the fetched weights always match the WebLLM
@@ -23,7 +23,7 @@ import { pipeline } from "node:stream/promises";
 
 const MODELS_DIR = path.resolve("public/models");
 const MANIFEST_PATH = path.join(MODELS_DIR, "bundled-manifest.json");
-const DEFAULT_MODELS = ["Qwen3.5-2B-q4f16_1-MLC"];
+const DEFAULT_MODELS = ["Llama-3.2-3B-Instruct-q4f32_1-MLC"];
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");

@@ -6,9 +6,9 @@ const MODULES = [
   {
     id: "forge",
     name: "BrainForge",
-    eye: "On-Device Arena",
-    desc: "Instant quiz arena with on-device WebLLM and OpenRouter, fully private and offline-first.",
-    join: "Start forging",
+    eye: "AI Quiz",
+    desc: "Instant AI trivia with on-device WebLLM and OpenRouter, fully private and offline-first.",
+    join: "Start your quiz",
     theme: "forge",
   },
   {
@@ -78,7 +78,7 @@ export function Home({ onEnter }: { onEnter: (id: string) => void }) {
           <span>QuizMaster</span>
         </span>
         <h1 className="quizhome-title">
-          Pick your <span>quiz arena</span>
+          Start <span>your quiz</span>
         </h1>
       </div>
 
@@ -97,7 +97,7 @@ export function Home({ onEnter }: { onEnter: (id: string) => void }) {
       </div>
 
       <p className="quizhome-foot">
-        Select a module to launch it.
+        Your quiz runs entirely on this device.
       </p>
     </div>
   );

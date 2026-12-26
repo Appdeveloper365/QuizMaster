@@ -12,9 +12,9 @@ export const DEFAULT_SETTINGS: Settings = {
   provider: "webllm",
   openrouterKey: "",
   openrouterModel: "openrouter/free",
-  // Same on-device model as SageStrike so both modules share one engine
-  // without a model swap (Qwen3.5-2B on every platform).
-  webllmModel: isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "Qwen3.5-2B-q4f16_1-MLC",
+  // The single on-device model for the whole app (Llama 3.2 3B on every
+  // platform), so the shared engine never has to swap models.
+  webllmModel: isIOSPlatform() ? STRIKE_IOS_MODEL_ID : "Llama-3.2-3B-Instruct-q4f32_1-MLC",
   sound: true,
 };
 
@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
  *  Gemma/Qwen/Llama defaults, retired builds) is migrated to the current
  *  default. */
 const OFFERED_MODELS = new Set([
-  "Qwen3.5-2B-q4f16_1-MLC",
+  "Llama-3.2-3B-Instruct-q4f32_1-MLC",
   "gemma3-1b-it-q4f16_1-MLC",
   "gemma-2-2b-it-q4f16_1-MLC",
   "gemma-2-9b-it-q4f16_1-MLC",
@@ -40,14 +40,11 @@ export function loadSettings(): Settings {
     if (rest.webllmModel && !OFFERED_MODELS.has(rest.webllmModel)) {
       rest.webllmModel = DEFAULT_SETTINGS.webllmModel;
     }
-    // On iOS, migrate oversized saved models to the shared iOS default so
-    // both modules stay on one engine without a swap.
+    // On iOS, migrate oversized / retired saved models to the shared iOS
+    // default so the app stays on one engine without a swap.
     const IOS_SAFE_MODELS = new Set([
-      "Qwen3.5-2B-q4f16_1-MLC",
+      "Llama-3.2-3B-Instruct-q4f32_1-MLC", // iOS trial exception (see modelConfig)
       "gemma3-1b-it-q4f16_1-MLC",
-      "Qwen3.5-0.8B-q4f16_1-MLC",
-      "Qwen3-1.7B-q4f16_1-MLC",
-      "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
     ]);
     if (isIOSPlatform() && rest.webllmModel && !IOS_SAFE_MODELS.has(rest.webllmModel)) {
       rest.webllmModel = STRIKE_IOS_MODEL_ID;
