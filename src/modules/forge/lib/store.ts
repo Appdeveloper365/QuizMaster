@@ -34,8 +34,9 @@ export function loadSettings(): Settings {
     // Never restore a persisted OpenRouter key — it lives in memory only.
     const { openrouterKey, ...rest } = stored;
     // Migrate settings that reference a model this build no longer offers
-    // (old Llama 3.2 defaults, the retired 4.4 GB Qwen2.5-7B default) —
-    // bundled/current models load instantly instead.
+    // (old Llama 3.2 defaults, the retired 4.4 GB Qwen2.5-7B default, the
+    // retired Gemma 4 E2B default) — bundled/current models load instantly
+    // instead.
     if (rest.webllmModel && !OFFERED_MODELS.has(rest.webllmModel)) {
       rest.webllmModel = DEFAULT_SETTINGS.webllmModel;
     }

@@ -7,6 +7,16 @@ const SETTINGS_KEY = "sagestrike.ai.v1";
 // (app-scoped on the Android WebView). It is sent only to OpenRouter.
 const KEY_KEY = "sagestrike.openrouter.key";
 
+/**
+ * Retired on-device model ids (previous defaults). A saved model from this
+ * set was never an explicit user choice — it was the default of an older
+ * build — so it migrates to the current default instead of being honored as
+ * a "customized" pick. Without this, modelCustomized:true (set whenever the
+ * model was ever picked) pins the retired Gemma 4 E2B and a SECOND model
+ * gets downloaded/loaded next to Qwen3.5-2B.
+ */
+const RETIRED_MODEL_IDS = new Set(["gemma-4-E2B-it-q4f16_1-MLC"]);
+
 export const DEFAULT_PROFILE: Profile = {
   xp: 0,
   unlockedLevel: 1,
@@ -55,7 +65,12 @@ export function loadAISettings(): AISettings {
     // A saved model from another platform (e.g. the 4B default persisted by
     // a desktop visit) can exceed the iOS memory ceiling — snap back to the
     // platform default unless the user explicitly customized the model.
+    // Retired defaults (Gemma 4 E2B) are NEVER an explicit choice.
     const platformDefault = getStrikeDefaultModelId();
+    if (RETIRED_MODEL_IDS.has(saved.webllmModel)) {
+      saved.webllmModel = platformDefault;
+      saved.modelCustomized = false;
+    }
     if (saved.webllmModel !== DEFAULT_AI_SETTINGS.webllmModel && !saved.modelCustomized) {
       saved.webllmModel = platformDefault;
     }
