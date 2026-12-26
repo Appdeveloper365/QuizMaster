@@ -7,6 +7,7 @@ import {
   getSharedEngineModels,
   ensureSharedModels,
   releaseSharedEngine,
+  restoreResidentModel,
   beginSharedRequest,
   endSharedRequest,
 } from "@/shared/webllmEngine";
@@ -661,6 +662,12 @@ class WebLLMManager {
    * requestAdapter() can return null — "Unable to find a compatible GPU" —
    * while one engine still holds the device. The model weights stay cached,
    * so ensureModel()/precache reloads on demand afterwards.
+   *
+   * On iOS the release KEEPS THE ENGINE RESIDENT (parked): unload() + a
+   * later CreateMLCEngine churns the full weight set through the GPU twice —
+   * the cycle that exceeded WKWebView's memory ceiling and crashed the app.
+   * The parked handle keeps its weights in GPU memory and the next load
+   * re-adopts it. Weights stay cached either way.
    */
   async releaseGPU(): Promise<void> {
     const id = this.activeId;
@@ -672,7 +679,36 @@ class WebLLMManager {
         detail: "GPU handed to another module — reloads on demand",
       });
     }
-    await releaseSharedEngine();
+    await releaseSharedEngine(
+      undefined,
+      undefined,
+      { keepResident: this.isIOS },
+    );
+  }
+
+  /**
+   * Restore the model that was resident before a page reload / app restart
+   * (the broker persists the resident model set). Called once on app mount:
+   * when the shared engine is empty but a model was loaded last session, it
+   * loads the SAME model back without any user interaction. Returns true
+   * when a model came back resident.
+   */
+  async restoreResident(): Promise<boolean> {
+    if (getSharedEngine() && getSharedEngineModels().length > 0) return true;
+    const engine = await restoreResidentModel(async (ids) => this.sharedCreate(ids[0])(ids));
+    if (!engine) return false;
+    const models = getSharedEngineModels();
+    const adoptable = models.find((mid) => MODELS.some((m) => m.id === mid)) ?? null;
+    if (adoptable) {
+      this.activeId = adoptable;
+      this.set(adoptable, {
+        status: "ready",
+        progress: 1,
+        cached: true,
+        detail: "Ready — restored from last session",
+      });
+    }
+    return true;
   }
 
   resume(id?: string) {

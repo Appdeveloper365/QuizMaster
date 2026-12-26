@@ -12,6 +12,7 @@ import {
   releaseSharedEngine,
   reclaimOrphanedEngine,
   ensureSharedModels,
+  restoreResidentModel,
   beginSharedRequest,
   endSharedRequest,
   hasActiveSharedRequests,
@@ -188,6 +189,33 @@ export async function unloadWebLLMEngine(): Promise<void> {
 
 export function webLLMReady(models: string[]) {
   return isSharedEngineReady(models);
+}
+
+/**
+ * Restore the resident model after a page reload or app restart: loads the
+ * model set remembered by the last successful load (persisted by the shared
+ * broker) using SageStrike's engine factory. Best-effort — returns null when
+ * nothing was persisted or the load failed; the caller's normal load path
+ * reports any real error.
+ */
+export async function restoreResidentWebLLM(onProgress: (progress: number, text: string) => void = () => undefined) {
+  if (!supportsWebGPU()) return null;
+  const { prebuiltAppConfig } = await import("@mlc-ai/web-llm");
+  const cacheBackend = await getCacheBackend();
+  return restoreResidentModel(async (ids) => {
+    // Same factory as createEngineWithBackend, minus the oversize check:
+    // the resident set was already validated when it was first loaded.
+    const { CreateMLCEngine } = await import("@mlc-ai/web-llm");
+    const appConfig = { ...(await buildAppConfigWithPacks(prebuiltAppConfig)), cacheBackend };
+    return CreateMLCEngine(
+      ids,
+      {
+        appConfig,
+        initProgressCallback: (report) => onProgress(report.progress, report.text),
+      },
+      ids.map(() => MOBILE_CHAT_OPTS),
+    );
+  });
 }
 
 /** Models currently resident in the engine (the pipeline rotates through these). */

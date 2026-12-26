@@ -15,6 +15,64 @@ export type SharedEngine = import("@mlc-ai/web-llm").MLCEngine;
 /** Mobile-safe chat defaults shared by both modules (4K context cap). */
 export const SHARED_CHAT_OPTS = { context_window_size: 4096, sliding_window_size: -1 };
 
+/** True on iOS/iPadOS (local mirror — shared/ must not import module code). */
+function isIOSPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (/Macintosh/.test(ua) &&
+      typeof navigator.maxTouchPoints === "number" &&
+      navigator.maxTouchPoints > 1)
+  );
+}
+
+/**
+ * The model set the engine should keep resident for the whole app lifetime.
+ *
+ * iOS WKWebView enforces a hard per-process memory ceiling and silently kills
+ * the WebContent/GPU process that exceeds it. Every unload/reload cycle churns
+ * the full weight set through the GPU, and that churn is what killed the app
+ * after backgrounding or module switches. Instead of tearing the engine down,
+ * the broker now keeps the model RESIDENT: the wanted set is remembered here,
+ * foreground returns revalidate the same engine, and a failed teardown is
+ * retried on the next load instead of being left to leak.
+ */
+let residentTarget: string[] = [];
+
+/** Persist the resident target so a page reload restores the same model
+ *  without user interaction (the model stays "loaded permanently"). */
+const RESIDENT_KEY = "qm_resident_model_v1";
+
+function persistResidentTarget(ids: string[]): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (ids.length > 0) localStorage.setItem(RESIDENT_KEY, JSON.stringify(ids));
+    else localStorage.removeItem(RESIDENT_KEY);
+  } catch {
+    /* private contexts — persistence is best-effort */
+  }
+}
+
+/** Read the persisted resident target (empty when nothing was saved). */
+export function readPersistedResidentModels(): string[] {
+  try {
+    if (typeof localStorage === "undefined") return [];
+    const raw = localStorage.getItem(RESIDENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Forget the resident target (test/teardown helper). */
+export function clearResidentTargetModels(): void {
+  residentTarget = [];
+  persistResidentTarget([]);
+}
+
 let engine: SharedEngine | null = null;
 let engineModels: string[] = [];
 let loading: Promise<SharedEngine | null> | null = null;
@@ -35,12 +93,34 @@ let orphanedEngine: SharedEngine | null = null;
 const RELEASE_DRAIN_MS = 5_000;
 const FORCE_DRAIN_MS = 2_000;
 
+let parkedEngine: SharedEngine | null = null;
+
 export function getSharedEngine(): SharedEngine | null {
   return engine;
 }
 
+/** True when an engine handle is parked (weights resident, not referenced). */
+export function hasParkedSharedEngine(): boolean {
+  return parkedEngine !== null;
+}
+
 export function getSharedEngineModels(): string[] {
   return [...engineModels];
+}
+
+/** The model set the engine should keep resident (even before it is loaded).
+ *  Callers use this to re-load the SAME model after a page reload or a
+ *  backgrounded session instead of picking a different one. */
+export function getResidentTargetModels(): string[] {
+  return [...residentTarget];
+}
+
+/** Remember which model set should stay resident for the app lifetime.
+ *  iOS keeps the engine resident across foreground returns; a failed
+ *  teardown is retried on the next load instead of leaking the weights. */
+export function setResidentTargetModels(ids: string[]): void {
+  residentTarget = [...new Set(ids.filter(Boolean))];
+  persistResidentTarget(residentTarget);
 }
 
 export function isSharedEngineReady(models: string[]): boolean {
@@ -93,6 +173,7 @@ export function clearSharedEngineBroken(): void {
 export async function releaseSharedEngine(
   drainMs = RELEASE_DRAIN_MS,
   forceMs = FORCE_DRAIN_MS,
+  options: { keepResident?: boolean } = {},
 ): Promise<void> {
   if (activeRequests > 0) {
     if (!(await waitForIdleRequests(drainMs))) {
@@ -101,6 +182,21 @@ export async function releaseSharedEngine(
       try { await (engine as any)?.interruptGenerate?.(); } catch { /* engine may be idle */ }
       await waitForIdleRequests(forceMs);
     }
+  }
+  // Keep-resident mode: park the engine handle instead of unloading it.
+  // iOS/iPadOS defaults to parking — its WKWebView memory ceiling is what the
+  // unload/reload churn exceeds (unload() + a later CreateMLCEngine pushes
+  // the full weight set through the GPU process twice). The parked handle
+  // keeps its weights in GPU memory (KV cache cleared) and the next load
+  // re-adopts it. Callers may force the decision with `keepResident`.
+  const park = options.keepResident ?? isIOSPlatform();
+  if (park && engine) {
+    try { await (engine as any).resetChat(); } catch { /* noop */ }
+    parkedEngine = engine;
+    engine = null;
+    engineModels = [];
+    loading = null;
+    return;
   }
   const current = engine;
   engine = null;
@@ -168,6 +264,10 @@ export async function ensureSharedModels(
   const target = wanted.filter(Boolean);
   if (target.length === 0) return engine;
 
+  // Remember the wanted set as the app's resident model so a page reload or
+  // a backgrounded session restores the SAME model without user interaction.
+  setResidentTargetModels(target);
+
   if (engine && isSharedEngineReady(target)) return engine;
 
   if (loading) {
@@ -181,6 +281,26 @@ export async function ensureSharedModels(
     // on iOS WKWebView (GPU-process crash). Drain active requests first.
     if (!(await waitForIdleRequests())) {
       throw new Error("A local AI generation is still in progress — wait a moment and try again.");
+    }
+    // iOS keep-resident: a previously PARKED engine (released with
+    // keepResident instead of unload()) still holds its weights in GPU
+    // memory — re-adopt it instead of churning the weights through a fresh
+    // CreateMLCEngine. A parked engine whose weights were evicted mid-park
+    // fails the health probe and is dropped for the normal create path.
+    if (!engine && parkedEngine) {
+      const candidate = parkedEngine;
+      parkedEngine = null;
+      try {
+        await Promise.race([
+          (candidate as any).resetChat(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("adopt timeout")), 6000)),
+        ]);
+        engine = candidate;
+        engineModels = [...target];
+        return engine;
+      } catch {
+        try { await (candidate as any).unload(); } catch { /* give up on it */ }
+      }
     }
     if (engine && !isSharedEngineReady(target)) {
       // Same engine, different model set: reload in place instead of
@@ -259,6 +379,30 @@ export async function revalidateSharedEngine(): Promise<boolean> {
       await releaseSharedEngine();
       return false;
     }
+  }
+}
+
+/**
+ * Restore the resident model after the page reloaded (crash recovery,
+ * "Restart AI engine", or a fresh launch). Loads the model set remembered by
+ * the last successful ensureSharedModels() call — persisted in localStorage,
+ * so it survives even a full app restart.
+ *
+ * Returns the loaded engine, or null when nothing was persisted or the load
+ * failed (the caller's normal load path takes over and reports the error).
+ */
+export async function restoreResidentModel(
+  create: (modelIds: string[]) => Promise<SharedEngine>,
+): Promise<SharedEngine | null> {
+  const target = residentTarget.length > 0 ? residentTarget : readPersistedResidentModels();
+  if (target.length === 0) return null;
+  if (engine && isSharedEngineReady(target)) return engine;
+  try {
+    return await ensureSharedModels(target, { create });
+  } catch {
+    // A failed restore must not surface an error dialog — the user's next
+    // explicit load reports it through the normal path.
+    return null;
   }
 }
 

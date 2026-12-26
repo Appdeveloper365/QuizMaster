@@ -82,13 +82,15 @@ describe("Forge ensureModel adopts the shared engine instead of reloading", () =
       configurable: true,
       value: { saveData: true },
     });
-    await releaseSharedEngine();
+    // Force the full-unload release path (jsdom's UA is desktop Chrome, which
+    // would otherwise park the engine on every release).
+    await releaseSharedEngine(undefined, undefined, { keepResident: false });
     ({ webllm } = await import("./webllm"));
     await webllm.probe;
   });
 
   afterEach(async () => {
-    await releaseSharedEngine();
+    await releaseSharedEngine(undefined, undefined, { keepResident: false });
   });
 
   it("adopts a resident model BrainForge offers without reloading the GPU", async () => {

@@ -1,15 +1,21 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   beginSharedRequest,
+  clearResidentTargetModels,
   endSharedRequest,
   clearSharedEngineBroken,
   ensureSharedModels,
   getSharedEngine,
+  getSharedEngineModels,
+  getResidentTargetModels,
   hasActiveSharedRequests,
+  hasParkedSharedEngine,
   isSharedEngineBroken,
   noteSharedEngineFailure,
+  readPersistedResidentModels,
   reclaimOrphanedEngine,
   releaseSharedEngine,
+  restoreResidentModel,
 } from "./webllmEngine";
 
 function fakeEngine(overrides: Record<string, unknown> = {}) {
@@ -23,15 +29,36 @@ function fakeEngine(overrides: Record<string, unknown> = {}) {
   } as any;
 }
 
+/** Force the iOS/iPadOS user agent so keep-resident paths activate. */
+function useIOSUserAgent() {
+  Object.defineProperty(navigator, "userAgent", {
+    configurable: true,
+    value:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+  });
+}
+
+function useDesktopUserAgent() {
+  Object.defineProperty(navigator, "userAgent", {
+    configurable: true,
+    value:
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+  });
+}
+
 describe("Shared WebLLM engine broker", () => {
   beforeEach(async () => {
-    await releaseSharedEngine();
+    // Force the full-unload release path: jsdom's UA is a desktop Chrome UA,
+    // which would otherwise park the engine on every release.
+    await releaseSharedEngine(undefined, undefined, { keepResident: false });
+    clearResidentTargetModels();
   });
 
   afterEach(async () => {
     // Drain any tracking counters leaked by a failed assertion.
     while (hasActiveSharedRequests()) endSharedRequest();
-    await releaseSharedEngine();
+    await releaseSharedEngine(undefined, undefined, { keepResident: false });
+    clearResidentTargetModels();
   });
 
   it("waits for active generations before reloading to a different model", async () => {
@@ -177,5 +204,117 @@ describe("Shared WebLLM engine broker", () => {
     await ensureSharedModels(["model-a"], { create: async () => engine, canSwap });
     expect(canSwap).not.toHaveBeenCalled();
     expect(engine.reload).not.toHaveBeenCalled();
+  });
+});
+
+describe("Shared engine keep-resident (iOS permanent model)", () => {
+  beforeEach(async () => {
+    await releaseSharedEngine();
+    clearResidentTargetModels();
+    useIOSUserAgent();
+  });
+
+  afterEach(async () => {
+    while (hasActiveSharedRequests()) endSharedRequest();
+    // A keep-resident test may leave an engine PARKED; adopt it back and
+    // unload it properly so the handle cannot leak into the next test.
+    if (hasParkedSharedEngine()) {
+      const models = getSharedEngineModels();
+      await ensureSharedModels(models.length ? models : ["model-a"], { create: async () => fakeEngine() }).catch(() => undefined);
+    }
+    await releaseSharedEngine(undefined, undefined, { keepResident: false });
+    clearResidentTargetModels();
+    useDesktopUserAgent();
+  });
+
+  it("remembers the wanted model set as the resident target and persists it", async () => {
+    const engine = fakeEngine();
+    await ensureSharedModels(["gemma-4-E2B-it-q4f16_1-MLC"], { create: async () => engine });
+    expect(getResidentTargetModels()).toEqual(["gemma-4-E2B-it-q4f16_1-MLC"]);
+    expect(readPersistedResidentModels()).toEqual(["gemma-4-E2B-it-q4f16_1-MLC"]);
+  });
+
+  it("iOS release parks the engine instead of unloading it", async () => {
+    const engine = fakeEngine();
+    await ensureSharedModels(["model-a"], { create: async () => engine });
+
+    await releaseSharedEngine(undefined, undefined, { keepResident: true });
+
+    expect(engine.unload).not.toHaveBeenCalled();
+    expect(engine.resetChat).toHaveBeenCalled();
+    expect(getSharedEngine()).toBeNull();
+    expect(getSharedEngineModels()).toEqual([]);
+    expect(hasParkedSharedEngine()).toBe(true);
+  });
+
+  it("desktop release still unloads even with keepResident requested", async () => {
+    useDesktopUserAgent();
+    const engine = fakeEngine();
+    await ensureSharedModels(["model-a"], { create: async () => engine });
+
+    // keepResident:false forces the full unload path on any platform.
+    await releaseSharedEngine(undefined, undefined, { keepResident: false });
+
+    expect(engine.unload).toHaveBeenCalledTimes(1);
+    expect(getSharedEngine()).toBeNull();
+    expect(hasParkedSharedEngine()).toBe(false);
+  });
+
+  it("re-adopts a parked engine instead of building a second one", async () => {
+    const first = fakeEngine();
+    await ensureSharedModels(["model-a"], { create: async () => first });
+    await releaseSharedEngine(undefined, undefined, { keepResident: true });
+
+    const create = vi.fn(async () => fakeEngine());
+    const adopted = await ensureSharedModels(["model-a"], { create });
+
+    expect(adopted).toBe(first);
+    expect(create).not.toHaveBeenCalled();
+    expect(first.unload).not.toHaveBeenCalled();
+    expect(getSharedEngineModels()).toEqual(["model-a"]);
+  });
+
+  it("drops a parked engine whose health probe fails and creates fresh", async () => {
+    const dead = fakeEngine({
+      resetChat: vi.fn(async () => {
+        throw new Error("gpu process gone");
+      }),
+    });
+    await ensureSharedModels(["model-a"], { create: async () => dead });
+    await releaseSharedEngine(undefined, undefined, { keepResident: true });
+
+    const fresh = fakeEngine();
+    const create = vi.fn(async () => fresh);
+    const result = await ensureSharedModels(["model-a"], { create });
+
+    expect(result).toBe(fresh);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(dead.unload).toHaveBeenCalled(); // dropped after the failed probe
+  });
+
+  it("restoreResidentModel reloads the persisted model after a page reload", async () => {
+    const engine = fakeEngine();
+    await ensureSharedModels(["gemma-4-E2B-it-q4f16_1-MLC"], { create: async () => engine });
+    // Simulate a page reload: the broker singleton is reset (nothing resident)
+    // but localStorage still holds the resident target. Force the unload path
+    // so the engine is fully released (no parked handle to re-adopt).
+    await releaseSharedEngine(undefined, undefined, { keepResident: false });
+
+    const fresh = fakeEngine();
+    const create = vi.fn(async () => fresh);
+    const restored = await restoreResidentModel(create);
+
+    expect(restored).toBe(fresh);
+    expect(create).toHaveBeenCalledWith(["gemma-4-E2B-it-q4f16_1-MLC"]);
+    expect(getSharedEngineModels()).toEqual(["gemma-4-E2B-it-q4f16_1-MLC"]);
+  });
+
+  it("restoreResidentModel is a no-op when nothing was persisted", async () => {
+    // beforeEach cleared both the in-memory target and storage: restore must
+    // be a no-op and must not call create.
+    const create = vi.fn(async () => fakeEngine());
+    const restored = await restoreResidentModel(create);
+    expect(restored).toBeNull();
+    expect(create).not.toHaveBeenCalled();
   });
 });

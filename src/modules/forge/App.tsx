@@ -64,8 +64,13 @@ export default function App({ onBack }: { onBack?: () => void }) {
     if (!booted) {
       booted = true;
       void webllm.initBundled();
-      // Pre-fetch the strong on-device model in the background after first paint.
-      void webllm.startBackgroundPrecache();
+      // Keep the model resident across reloads: when the shared engine is
+      // empty but a model was loaded last session, load the SAME model back
+      // (no user interaction). Falls through to the background precache when
+      // nothing was persisted.
+      void webllm.restoreResident().then((restored) => {
+        if (!restored) void webllm.startBackgroundPrecache();
+      });
     }
     return () => {
       if (answerTimer.current) clearTimeout(answerTimer.current);

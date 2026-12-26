@@ -7,6 +7,7 @@ import {
   getErrorMessage,
   isWebLLMCached,
   loadWebLLM,
+  restoreResidentWebLLM,
   webLLMReady,
   supportsWebGPU,
   WEBLLM_MODELS,
@@ -182,6 +183,23 @@ export function useAI() {
       const connection = (navigator as Navigator & { connection?: NetworkInformation }).connection;
       if (connection?.saveData) {
         if (active) setProgress({ status: "idle", progress: 0, text: "Auto-download paused because Data Saver is on", model: settings.webllmModel });
+        return;
+      }
+      // Keep the model resident across reloads/restarts: when the shared
+      // engine is empty but the SAME model was loaded last session, load it
+      // straight back (the broker persists the resident model set) instead of
+      // waiting for the user to tap Generate.
+      if (webLLMReady([settings.webllmModel])) {
+        if (active) setProgress({ status: "ready", progress: 1, text: "Ready on this device · persistent cache active", model: settings.webllmModel });
+        return;
+      }
+      const restored = await restoreResidentWebLLM((value, text) => {
+        if (active) setProgress({ status: value >= 1 ? "ready" : "loading", progress: value, text, model: settings.webllmModel });
+      }).catch(() => null);
+      if (active && restored) {
+        clearSharedEngineBroken();
+        setEngineBroken(false);
+        setProgress({ status: "ready", progress: 1, text: "Ready on this device · restored from last session", model: settings.webllmModel });
         return;
       }
       try {
