@@ -48,6 +48,9 @@ export default function App() {
     const color = THEME_COLORS[key];
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", color);
+    // Match the page background to the module so the area below short pages
+    // (e.g. headless simulator rendering) never flashes white.
+    document.body.style.background = color;
     document.title = TITLES[key];
   }, [moduleId]);
 
